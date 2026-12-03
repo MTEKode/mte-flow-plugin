@@ -759,10 +759,10 @@ export function remoteSetupLine(settings, { npm = true } = {}) {
  * its marker. Closes the terminal on success; leaves it open on failure so the person can read why. null when ok.
  */
 /** Runs one shell line in an Orca terminal of `target` and waits for its marker: `{ tail }` when it printed OK, `{ error, tail }` otherwise. Closes the terminal only on OK. */
-async function runInTerminal(deps, target, line, { timeoutMs, pollMs }) {
+async function runInTerminal(deps, target, line, { timeoutMs, pollMs, title = 'MTE setup', closeOnFailure = false, limit = 60 }) {
   let handle
   try {
-    const created = await orcaJson(deps, ['terminal', 'create', '--worktree', String(target.id), '--title', 'MTE setup', '--command', line, ...envArgs(target.env)])
+    const created = await orcaJson(deps, ['terminal', 'create', '--worktree', String(target.id), '--title', title, '--command', line, ...envArgs(target.env)])
     handle = created?.terminal?.handle
   } catch (error) {
     return { error: { code: 'remote_setup_failed', message: `Could not open a terminal to prepare mte there: ${String(error?.message ?? error)}` } }
@@ -774,7 +774,7 @@ async function runInTerminal(deps, target, line, { timeoutMs, pollMs }) {
   let tail = []
   while (Date.now() < deadline) {
     await new Promise((resolve) => setTimeout(resolve, pollMs))
-    const read = await orcaJson(deps, ['terminal', 'read', '--terminal', handle, '--limit', '60', ...envArgs(target.env)]).catch(() => null)
+    const read = await orcaJson(deps, ['terminal', 'read', '--terminal', handle, '--limit', String(limit), ...envArgs(target.env)]).catch(() => null)
     tail = (read?.terminal?.tail ?? []).map((l) => String(l).trim())
     if (tail.includes(SETUP_OK)) {
       await orcaJson(deps, ['terminal', 'close', '--terminal', handle, ...envArgs(target.env)]).catch(() => null)
@@ -782,10 +782,16 @@ async function runInTerminal(deps, target, line, { timeoutMs, pollMs }) {
     }
     if (tail.includes(SETUP_FAILED)) {
       const why = tail.filter((l) => l && l !== SETUP_FAILED).slice(-4).join(' | ')
-      return { tail, error: { code: 'remote_setup_failed', message: `Preparing mte there failed (its terminal “MTE setup” stays open): ${why.slice(0, 400)}` } }
+      if (closeOnFailure) {
+        await orcaJson(deps, ['terminal', 'close', '--terminal', handle, ...envArgs(target.env)]).catch(() => null)
+      }
+      return { tail, error: { code: 'remote_setup_failed', message: `Preparing mte there failed (its terminal “${title}” ${closeOnFailure ? 'was closed' : 'stays open'}): ${why.slice(0, 400)}` } }
     }
   }
-  return { tail, error: { code: 'remote_setup_timeout', message: 'Preparing mte there did not finish in 5 minutes; its terminal “MTE setup” stays open.' } }
+  if (closeOnFailure) {
+    await orcaJson(deps, ['terminal', 'close', '--terminal', handle, ...envArgs(target.env)]).catch(() => null)
+  }
+  return { tail, error: { code: 'remote_setup_timeout', message: `Preparing mte there did not finish in 5 minutes; its terminal “${title}” ${closeOnFailure ? 'was closed' : 'stays open'}.` } }
 }
 
 /**
@@ -1429,15 +1435,53 @@ export function readExtraModels(deps, agent) {
   }
 }
 
+/** Ids of `MTE_MODEL <agent> <id>` rows (what `mte models` prints), in order, without duplicates. */
+export const parseRemoteModels = (tail, agent) => [
+  ...new Set(
+    (tail ?? []).map((l) => /^MTE_MODEL (\S+) (\S+)$/.exec(String(l).trim())).filter((m) => m && m[1] === agent).map((m) => m[2])
+  )
+]
+
+/**
+ * Terminal rows of `mte models` on the run's machine, cached per host so one terminal serves every agent and panel
+ * reload for MODELS_TTL_MS. null when no terminal can open there or the run failed (a failure is not cached).
+ */
+async function remoteModels(deps, target) {
+  const worktree = typeof target?.worktree === 'string' ? target.worktree.trim() : ''
+  if (!worktree) {
+    return null // no workspace there yet: Orca cannot open a terminal on that machine
+  }
+  const key = `models:remote:${target.env ?? 'local'}|${target.label ?? worktree}`
+  const cached = await deps.storage?.get(key)
+  if (cached?.tail && Date.now() - cached.at < MODELS_TTL_MS) {
+    return cached.tail
+  }
+  const line = 'mte models && echo MTE_SETUP_"OK" || echo MTE_SETUP_"FAILED"'
+  const run = await runInTerminal(deps, { id: worktree, env: target.env }, line, { timeoutMs: 30_000, pollMs: deps.pollMs ?? 1_000, title: 'MTE models', closeOnFailure: true, limit: 200 })
+  if (run.error) {
+    return null
+  }
+  await deps.storage?.set(key, { at: Date.now(), tail: run.tail })
+  return run.tail
+}
+
 /** Models + effort values for one harness; probed lists are cached in plugin storage. A failed probe comes back as `error`, not silent emptiness. */
 export async function listModels(deps, { agent, target = null }) {
   let models = (MODEL_SEEDS[agent] ?? []).map((id) => ({ id }))
   let error = null
   const probe = MODEL_PROBES[agent]
   if (targetArgs(target).length) {
-    // another machine: its model CLI and ~/.mte/models.json cannot be read from here, so only the built-in list shows
-    if (probe) {
-      error = `models on ${String(target?.label ?? 'that host')} are not listed; type a model id`
+    // another machine: its model CLI cannot be probed from here; its ~/.mte/models.json comes through `mte models` in a terminal there
+    const host = String(target?.label ?? 'that host')
+    const remote = await remoteModels(deps, target)
+    if (remote) {
+      const extra = parseRemoteModels(remote, agent).filter((id) => !models.some((m) => m.id === id))
+      models = [...models, ...extra.map((id) => ({ id }))]
+      if (probe) {
+        error = `models on ${host} are not listed; type a model id`
+      }
+    } else {
+      error = `models on ${host} are not listed (needs mte >= 0.9.0 there); type a model id`
     }
     return { models, efforts: effortsFor(agent), error }
   }

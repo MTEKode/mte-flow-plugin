@@ -16,6 +16,7 @@ import {
   pinArgs,
   listHarnesses,
   listModels,
+  parseRemoteModels,
   listOrchestration,
   listOrchestrators,
   listAttention,
@@ -1276,8 +1277,58 @@ test('harnesses are listed on the run target; a remote target lists only built-i
   assert.deepEqual(res.harnesses.map((h) => h.id), ['claude', 'antigravity'])
   assert.deepEqual(seen[0], ['agent', 'installed', '--environment', 'env-1', '--json'])
   const agy = await listModels({ ...deps, exec: async () => { throw new Error('must not probe locally') } }, { agent: 'antigravity', target: { env: 'env-1', label: 'MAC' } })
-  assert.match(agy.error, /models on MAC are not listed; type a model id/)
+  assert.match(agy.error, /models on MAC are not listed \(needs mte >= 0\.9\.0 there\); type a model id/)
   const claude = await listModels(deps, { agent: 'claude', target: { env: 'env-1', label: 'MAC' } })
-  assert.equal(claude.error, null)
+  assert.equal(claude.error, 'models on MAC are not listed (needs mte >= 0.9.0 there); type a model id') // no worktree: no terminal to ask
   assert.ok(claude.models.length > 0)
+})
+
+const REMOTE_HINT = 'models on box are not listed (needs mte >= 0.9.0 there); type a model id'
+const memStorage = () => {
+  const mem = new Map()
+  return { get: async (k) => mem.get(k) ?? null, set: async (k, v) => void mem.set(k, v) }
+}
+
+test('parseRemoteModels reads MTE_MODEL rows of one agent, in order, without duplicates, markers or blanks', () => {
+  const tail = ['', 'MTE_MODEL claude a/b', 'MTE_MODEL antigravity x', 'junk', 'MTE_MODEL claude a/b', 'MTE_MODEL claude c', 'MTE_SETUP_OK']
+  assert.deepEqual(parseRemoteModels(tail, 'claude'), ['a/b', 'c'])
+  assert.deepEqual(parseRemoteModels(tail, 'antigravity'), ['x'])
+  assert.deepEqual(parseRemoteModels(undefined, 'claude'), [])
+})
+
+test('a remote target lists seeds plus its ~/.mte/models.json ids; one terminal serves both agents within the TTL', async () => {
+  const { deps, calls } = remoteStubs({ terminalTail: ['MTE_MODEL claude gw/qwen', 'MTE_MODEL claude opus', 'MTE_MODEL antigravity gem-x', 'MTE_SETUP_OK'] })
+  deps.storage = memStorage()
+  const target = { env: null, worktree: 'r-5::/home/u/api', label: 'box', key: 'local|r-5' }
+  const claude = await listModels(deps, { agent: 'claude', target })
+  assert.deepEqual(claude.models.map((m) => m.id), ['fable', 'opus', 'sonnet', 'haiku', 'gw/qwen'])
+  assert.equal(claude.error, null)
+  const agy = await listModels(deps, { agent: 'antigravity', target })
+  assert.deepEqual(agy.models.map((m) => m.id), ['gem-x'])
+  assert.match(agy.error, /are not listed; type a model id/) // its model CLI is still not probed there
+  const terms = orcaArgs(calls, 'terminal', 'create')
+  assert.equal(terms.length, 1)
+  assert.equal(terms[0][terms[0].indexOf('--command') + 1], 'mte models && echo MTE_SETUP_"OK" || echo MTE_SETUP_"FAILED"')
+  assert.equal(terms[0][terms[0].indexOf('--title') + 1], 'MTE models')
+  assert.equal(orcaArgs(calls, 'terminal', 'close').length, 1)
+})
+
+test('a failed remote listing returns seeds and the hint, closes its terminal and is not cached', async () => {
+  const { deps, calls } = remoteStubs({ terminalTail: ['mte: command not found', 'MTE_SETUP_FAILED'] })
+  deps.storage = memStorage()
+  const target = { env: null, worktree: 'r-5::/home/u/api', label: 'box', key: 'local|r-5' }
+  const res = await listModels(deps, { agent: 'claude', target })
+  assert.deepEqual(res.models.map((m) => m.id), ['fable', 'opus', 'sonnet', 'haiku'])
+  assert.equal(res.error, REMOTE_HINT)
+  assert.equal(orcaArgs(calls, 'terminal', 'close').length, 1)
+  await listModels(deps, { agent: 'claude', target })
+  assert.equal(orcaArgs(calls, 'terminal', 'create').length, 2)
+})
+
+test('a remote target without a worktree selector opens no terminal', async () => {
+  const { deps, calls } = remoteStubs()
+  deps.storage = memStorage()
+  const res = await listModels(deps, { agent: 'claude', target: { env: 'env-1', worktree: null, label: 'box' } })
+  assert.equal(res.error, REMOTE_HINT)
+  assert.equal(orcaArgs(calls, 'terminal', 'create').length, 0)
 })
