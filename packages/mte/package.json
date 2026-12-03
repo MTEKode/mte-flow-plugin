@@ -1,6 +1,6 @@
 {
   "name": "@mtekode/mte",
-  "version": "0.8.16",
+  "version": "0.9.0",
   "description": "MTE Flow engine: memory MCP server, check runner and deploy-check.",
   "type": "module",
   "license": "MIT",
