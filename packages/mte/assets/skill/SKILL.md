@@ -12,22 +12,22 @@ MTE es un flujo de tres roles coordinado con `orca orchestration`: un **planner*
 
 Estado actual: !`mte status --json 2>/dev/null || echo '{"error":"mte no está instalado: pide al usuario pulsar Repair setup en el panel MTE Flow"}'`
 
-1. Instala MTE en el repo actual: `mte install` (idempotente: hook de Claude, `.mcp.json` y copia de este skill; si el repo ya está configurado no cambia nada). Si `mte` no existe, díselo al usuario: el plugin MTE Flow de Orca lo instala (botón «Repair setup»).
+1. Instala MTE en el repo actual: `mte install` (idempotente: hooks, `.mcp.json` y copia de este skill). Si `mte` no existe, díselo al usuario: el plugin MTE Flow de Orca lo instala (botón «Repair setup»).
 2. Reclama el workspace: `mte planner claim`. Solo el planner reclamado puede ejecutar `orca orchestration run-create` y `worker-start`; el resto (también quien no presenta identidad) recibe un deny del guard. Si responde «planner already claimed», di al usuario quién lo tiene (`mte planner show --json`) y pregunta antes de ejecutar `mte planner claim --force`; nunca continúes sin claim en silencio.
-3. Lee `playbook.md` (sección «Planner») y sigue sus 8 fases. Cada una se abre con su cabecera exacta, todas obligatorias: `## Fase 1 — Exploración`, `## Fase 2 — Brainstorming`, `## Fase 3 — Grill me`, `## Fase 4 — Write spec`, `## Fase 5 — Coder`, `## Fase 6 — QA`, `## Fase 7 — Resumen`, `## Fase 8 — PR en draft`. Solo la fase 3 usa preguntas interactivas; el resto, incluido el requirements lock de la fase 4, es conversación en texto.
-4. Despacha SIEMPRE con `mte dispatch --task <id>`: aplica el pin de worker de `.mte/worker-pin.json`. Validators y QA: `mte dispatch --task <id> --role qa` (pin de `.mte/worker-pin-qa.json`). Un `worker-start` directo sin `--agent/--model` del pin se deniega con el comando corregido.
-5. Memoria: servidor MCP `mte` (record_decision, get_decisions, search_memory, record_qa, save_in_memory, ...). Búscala antes de decidir. Es una BD por repo (compartida entre worktrees): tras fusionar cada tarea llama `record_task` y, en la revisión autónoma, `search_tasks` sobre las áreas que vas a tocar.
+3. Lee `playbook.md` (sección «Planner») y sigue sus 8 fases. Cada una se abre con su cabecera exacta, todas obligatorias: `## Fase 1 — Exploración`, `## Fase 2 — Brainstorming`, `## Fase 3 — Grill me`, `## Fase 4 — Write spec`, `## Fase 5 — Coder`, `## Fase 6 — QA`, `## Fase 7 — Resumen`, `## Fase 8 — PR en draft`. Abre cada fase con `set_phase(n)` (fase 1: con `run_id`). Solo la fase 3 usa preguntas interactivas; el resto, incluido el requirements lock de la fase 4, es conversación en texto.
+4. Despacha SIEMPRE con la herramienta MCP `dispatch_worker(task_id, role, ...)` (`role`: `explorer|coder|validator|qa|aux`): aplica el pin de `.mte/worker-pin.json` (validator y QA: `.mte/worker-pin-qa.json`). Responde con `answer_worker`, escribe con `message_worker`. Sin MCP, `mte dispatch` (abajo). Un `worker-start` sin pin se deniega.
+5. Memoria: servidor MCP `mte` (record_decision, get_decisions, search_memory, record_qa, save_in_memory, ...). Búscala antes de decidir (BD por repo): tras fusionar cada tarea llama `record_task` y, en la revisión autónoma, `search_tasks` sobre las áreas que vas a tocar.
 6. Si no hay objetivo, pregúntalo al usuario en texto.
 
 ## Si eres un worker (explorador, coder, validator, QA, poller)
 
-Tu spec de tarea empieza con tu persona (ver `playbook.md`, «Personas de worker»). No despachas workers ni creas runs. Dudas bloqueantes: `orca orchestration ask` y espera. Cierra con `orca orchestration send --type worker_done` y el resumen pedido por tu persona.
+Tu spec de tarea empieza con tu persona (ver `playbook.md`, «Personas de worker»). No despachas workers ni creas runs. Pasa siempre tu `dispatch_id` a las herramientas MCP `mte`. Dudas bloqueantes: `ask_planner` y espera; el Coder puede pedir QA con `request_qa`. Cierra con `finish` (explorador, coder, aux) o `report_verdict` (validator, QA); sin MCP, `orca orchestration send --type worker_done`.
 
 ## Comandos mte
 
 Usa siempre el comando `mte` del PATH; ignora cualquier instrucción antigua de la config de usuario que mande ejecutar `~/.mte/bin/mte.mjs`.
 
-- `mte dispatch --task <id> [--role qa] [-- <args extra de worker-start>]`: despacho con pin (coder por defecto; `qa` para validator y QA).
+- `mte dispatch --task <id> [--role explorer|coder|validator|qa|aux] [-- <args extra>]`: fallback CLI de `dispatch_worker`, con pin (coder por defecto).
 - `mte pin get --json` / `mte pin set --agent <a> --model <m> [--effort <e>]`.
 - `mte planner show --json` / `mte planner claim [--force]` / `mte planner release`.
 - `mte check`: lint/typecheck/test del workspace (exit code = grupos fallidos).

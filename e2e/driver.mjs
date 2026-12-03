@@ -1,7 +1,7 @@
 // Runs inside an Orca terminal opened on the fixture repo (so the planner gets ORCA_TERMINAL_HANDLE and its
 // workers land in the fixture): a real planner session (Claude Agent SDK, project skill + hook + memory MCP)
 // talks to a simulated user until the draft PR exists, then writes transcript.jsonl and result.json to MTE_E2E_OUT.
-import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { query } from '@anthropic-ai/claude-agent-sdk'
 import { SCENARIO, checkFlow } from './flow.mjs'
@@ -22,6 +22,14 @@ function record(event) {
   appendFileSync(join(OUT, 'transcript.jsonl'), `${JSON.stringify({ turn, ...event })}\n`)
 }
 
+/** The repo's dispatch records (verdicts live there, not in the planner transcript). */
+function dispatchRecords() {
+  const dir = join(FIXTURE, '.git', 'mte', 'dispatches')
+  if (!existsSync(dir)) {
+    return []
+  }
+  return readdirSync(dir).filter((f) => f.endsWith('.json')).map((f) => JSON.parse(readFileSync(join(dir, f), 'utf8')))
+}
 const ghLog = () => (existsSync(join(OUT, 'gh.log')) ? readFileSync(join(OUT, 'gh.log'), 'utf8') : '')
 
 const PERSONA = `Eres la persona que pidió esto a un arquitecto de software (el "planner"): ${SCENARIO.goal}
@@ -133,7 +141,7 @@ try {
         if (block.type === 'text' && block.text.trim()) {
           record({ kind: 'assistant_text', text: block.text })
         } else if (block.type === 'tool_use' && block.name !== 'AskUserQuestion') {
-          record({ kind: 'tool', name: block.name, input: block.name === 'Bash' ? block.input.command : undefined })
+          record({ kind: 'tool', name: block.name, input: block.name === 'Bash' ? block.input.command : block.name.startsWith('mcp__mte__') ? JSON.stringify(block.input) : undefined })
         }
       }
     }
@@ -158,12 +166,13 @@ try {
   prompt.close()
 }
 
-const failures = checkFlow(events, { ghLog: ghLog() })
+const warnings = []
+const failures = checkFlow(events, { ghLog: ghLog(), dispatches: dispatchRecords(), warnings })
 if (error) {
   failures.unshift(`driver: ${error}`)
 }
 if (turn >= MAX_TURNS) {
   failures.unshift(`driver: stopped after ${MAX_TURNS} user turns without a draft PR`)
 }
-writeFileSync(join(OUT, 'result.json'), `${JSON.stringify({ failures, turns: turn, costUsd: Number(cost.toFixed(4)) }, null, 2)}\n`)
+writeFileSync(join(OUT, 'result.json'), `${JSON.stringify({ failures, warnings, turns: turn, costUsd: Number(cost.toFixed(4)) }, null, 2)}\n`)
 process.exit(0)

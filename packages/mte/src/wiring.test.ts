@@ -695,7 +695,7 @@ describe('skill assets', () => {
     assert.ok(at.every((i, n) => i > 0 && (n === 0 || i > at[n - 1])), JSON.stringify(at))
     assert.match(playbook, /3 workers Explorador[\s\S]*sin conexión entre ellos/)
     assert.match(playbook, /Al llegar a 10 preguntas, para y pregunta si quiere relanzar la exploración/)
-    assert.match(playbook, /despacha 2 workers con `--role qa`/)
+    assert.match(playbook, /despacha 2 workers con `role: qa`/)
     assert.ok(playbook.includes('# MTE Explorador'))
     for (const text of [skill, playbook]) {
       assert.match(text, /~\/\.mte\/bin\/mte\.mjs/)

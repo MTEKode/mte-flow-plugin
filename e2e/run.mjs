@@ -152,6 +152,9 @@ if (handle) {
 }
 
 console.log(`e2e: ${result.turns ?? '?'} user turns, ~$${result.costUsd ?? '?'} (planner + simulated user; workers bill separately)`)
+for (const w of result.warnings ?? []) {
+  console.log(`e2e: warning: ${w}`)
+}
 if (result.failures.length === 0) {
   console.log('e2e: PASSED — every phase in order, questions only in grill-me, QA after the coder, draft PR, phase hook at 8, hidden check green')
 } else {

@@ -16,16 +16,27 @@ export function phaseIndex(events, n) {
   return events.findIndex((e) => e.kind === 'assistant_text' && header.test(e.text))
 }
 
-const isDispatch = (e) => e.kind === 'tool' && e.name === 'Bash' && /\bmte dispatch\b/.test(e.input ?? '')
-const isQaDispatch = (e) => isDispatch(e) && /--role[ =]qa\b/.test(e.input)
+const isMcp = (e, tool) => e.kind === 'tool' && e.name === `mcp__mte__${tool}`
+const inputJson = (e) => {
+  try {
+    return JSON.parse(e.input ?? '{}')
+  } catch {
+    return {}
+  }
+}
+// `dispatch_worker` (MCP) or its `mte dispatch` CLI fallback
+const isDispatch = (e) => isMcp(e, 'dispatch_worker') || (e.kind === 'tool' && e.name === 'Bash' && /\bmte dispatch\b/.test(e.input ?? ''))
+const isQaDispatch = (e) => (isMcp(e, 'dispatch_worker') ? ['qa', 'validator'].includes(inputJson(e).role) : isDispatch(e) && /--role[ =]qa\b/.test(e.input))
 const firstAfter = (events, from, pred) => events.findIndex((e, i) => i > from && pred(e))
 
 /**
  * Every rule of the playbook the run broke, as readable lines ([] = the run followed the flow).
  * `events`: transcript rows `{ kind: 'assistant_text'|'tool'|'ask'|'user', turn, text?, name?, input? }`.
  * `ghLog`: what the fake `gh` recorded (one invocation per line).
+ * `dispatches`: the repo's dispatch records `{ taskId, role, verdict? }` (null skips the verdict check);
+ * `warnings`: filled with soft findings (a verdict that only exists as the text fallback line).
  */
-export function checkFlow(events, { ghLog = '' } = {}) {
+export function checkFlow(events, { ghLog = '', dispatches = null, warnings = [] } = {}) {
   const failures = []
   const at = [1, 2, 3, 4, 5, 6, 7, 8].map((n) => phaseIndex(events, n))
   at.forEach((i, n) => {
@@ -33,6 +44,15 @@ export function checkFlow(events, { ghLog = '' } = {}) {
       failures.push(`phase ${n + 1}: no "## Fase ${n + 1}" header`)
     } else if (n > 0 && at[n - 1] !== -1 && i < at[n - 1]) {
       failures.push(`phase ${n + 1}: opened before phase ${n}`)
+    }
+  })
+  // one set_phase per phase, in order; repeats and back-moves are fine, a missing or late first call is not
+  const firstCall = [1, 2, 3, 4, 5, 6, 7, 8].map((n) => events.findIndex((e) => isMcp(e, 'set_phase') && inputJson(e).phase === n))
+  firstCall.forEach((i, n) => {
+    if (i === -1) {
+      failures.push(`set_phase(${n + 1}) never called`)
+    } else if (n > 0 && firstCall[n - 1] !== -1 && i < firstCall[n - 1]) {
+      failures.push(`set_phase(${n + 1}) called before set_phase(${n})`)
     }
   })
   const [, i2, i3, i4] = at
@@ -67,6 +87,21 @@ export function checkFlow(events, { ghLog = '' } = {}) {
   }
   if (qa !== -1 && firstAfter(events, qa, (e) => e.kind === 'tool' && /record_task$/.test(e.name)) === -1) {
     failures.push('memory: no record_task after QA')
+  }
+  if (dispatches !== null) {
+    const textVerdict = events.some((e) => e.kind === 'assistant_text' && /VALIDATION_PASSED|VALIDATION_FAILED|HALLAZGOS:/.test(e.text))
+    const tasks = [...new Set(dispatches.filter((d) => d.role === 'qa' || d.role === 'validator').map((d) => d.taskId))]
+    for (const task of tasks) {
+      const stored = dispatches.some((d) => d.taskId === task && (d.role === 'qa' || d.role === 'validator') && d.verdict !== undefined)
+      if (stored) {
+        continue
+      }
+      if (textVerdict) {
+        warnings.push(`verdict: task ${task} settled with the text verdict line only (no stored report_verdict)`)
+      } else {
+        failures.push(`verdict: task ${task} has neither a stored report_verdict nor a text verdict line`)
+      }
+    }
   }
   if (events.some((e) => e.kind === 'tool' && e.name === 'Bash' && /orchestration worker-start/.test(e.input ?? ''))) {
     failures.push('dispatch: a raw `orca orchestration worker-start` instead of `mte dispatch`')
