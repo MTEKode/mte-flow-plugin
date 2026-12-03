@@ -10,6 +10,8 @@ MTE es un flujo de tres roles coordinado con `orca orchestration`: un **planner*
 
 ## Si eres el planner (`/mte-flow <objetivo>`)
 
+Estado actual: !`mte status --json 2>/dev/null || echo '{"error":"mte no está instalado: pide al usuario pulsar Repair setup en el panel MTE Flow"}'`
+
 1. Instala MTE en el repo actual: `mte install` (idempotente: hook de Claude, `.mcp.json` y copia de este skill; si el repo ya está configurado no cambia nada). Si `mte` no existe, díselo al usuario: el plugin MTE Flow de Orca lo instala (botón «Repair setup»).
 2. Reclama el workspace: `mte planner claim`. Solo el planner reclamado puede ejecutar `orca orchestration run-create` y `worker-start`; el resto (también quien no presenta identidad) recibe un deny del guard. Si responde «planner already claimed», di al usuario quién lo tiene (`mte planner show --json`) y pregunta antes de ejecutar `mte planner claim --force`; nunca continúes sin claim en silencio.
 3. Lee `playbook.md` (sección «Planner») y sigue sus 8 fases. Cada una se abre con su cabecera exacta, todas obligatorias: `## Fase 1 — Exploración`, `## Fase 2 — Brainstorming`, `## Fase 3 — Grill me`, `## Fase 4 — Write spec`, `## Fase 5 — Coder`, `## Fase 6 — QA`, `## Fase 7 — Resumen`, `## Fase 8 — PR en draft`. Solo la fase 3 usa preguntas interactivas; el resto, incluido el requirements lock de la fase 4, es conversación en texto.

@@ -158,4 +158,13 @@ describe('mte install hooks', () => {
     expect(entries(ws, 'PreToolUse').length).toBe(2)
   })
 
+  it('adds the SessionStart hook once', () => {
+    const ws = workspace('session-hook')
+    expect(install(ws).status).toBe(0)
+    expect(entries(ws, 'SessionStart')).toEqual([
+      { matcher: 'compact|resume', hooks: [{ type: 'command', command: 'mte status --claude-hook' }] }
+    ])
+    expect(install(ws).status).toBe(0)
+    expect(entries(ws, 'SessionStart').length).toBe(1)
+  })
 })

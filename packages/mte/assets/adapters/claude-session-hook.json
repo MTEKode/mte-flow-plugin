@@ -1,0 +1,4 @@
+{
+  "matcher": "compact|resume",
+  "hooks": [{ "type": "command", "command": "mte status --claude-hook" }]
+}
