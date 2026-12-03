@@ -108,8 +108,10 @@ Tool modules (`tools/memory.ts`, `tools/phase.ts`, `tools/dispatch.ts`, `tools/w
 
 The planner claim is per worktree, so a coder's child worktree has none: the marker is what keeps a
 coder, and the Validator and QA running in its worktree, from resolving as planner.
-- `tools/list` shows the planner set to a planner and the union of worker tools to anyone else.
-  Listing is advisory; the per-call check is authoritative.
+- `tools/list` shows the union of worker tools in a worktree holding the worker marker and every tool
+  (planner and worker sets) anywhere else: the server starts before `mte planner claim`, so a stale or
+  foreign claim at startup must not hide the planner's tools. Listing is advisory; the per-call check is
+  authoritative.
 
 **Dispatch record.** `mte dispatch` runs `worker-start --json`, then writes
 `<git-common-dir>/mte/dispatches/<dispatch_id>.json`:

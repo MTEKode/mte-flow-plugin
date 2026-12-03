@@ -39,21 +39,21 @@ describe('role resolution', () => {
   it('unclaimed unmarked repo is the planner', () => {
     const ws = repo()
     expect(resolveRole(ws, as('x'))).toBe('planner')
-    expect(listingSet(ws, as('x'))).toBe('planner')
+    expect(listingSet(ws)).toBe('all')
   })
 
   it('the claim holder is the planner', () => {
     const ws = repo()
     writePlanner(ws, { sessionId: 'P' })
     expect(resolveRole(ws, as('P'))).toBe('planner')
-    expect(listingSet(ws, as('P'))).toBe('planner')
+    expect(listingSet(ws)).toBe('all')
   })
 
-  it('someone else than the claim holder needs a dispatch id', () => {
+  it('someone else than the claim holder needs a dispatch id but still lists every tool', () => {
     const ws = repo()
     writePlanner(ws, { sessionId: 'P' })
     expect(resolveRole(ws, as('W'))).toEqual(NEEDS_ID)
-    expect(listingSet(ws, as('W'))).toBe('worker')
+    expect(listingSet(ws)).toBe('all')
   })
 
   it('a marked worktree without a claim is a worker, never the planner', () => {
@@ -61,7 +61,7 @@ describe('role resolution', () => {
     const child = join(root, 'child-marked')
     git(ws, ['worktree', 'add', '-q', child, '-b', 'child-marked'])
     writeWorkerMarker(child, ws)
-    expect(listingSet(child, as('W'))).toBe('worker')
+    expect(listingSet(child)).toBe('worker')
     expect(resolveRole(child, as('W'))).toEqual(NEEDS_ID)
     expect(resolveRole(ws, as('W'))).toBe('planner')
   })
@@ -84,7 +84,7 @@ describe('role resolution', () => {
     mkdirSync(dir, { recursive: true })
     writeFileSync(join(dir, 'planner.json'), '{not json')
     expect(resolveRole(ws, as('W'))).toBe('planner')
-    expect(listingSet(ws, as('W'))).toBe('planner')
+    expect(listingSet(ws)).toBe('all')
   })
 
   it('a bad dispatch id or a corrupt record is an error, never planner', () => {

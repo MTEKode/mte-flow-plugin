@@ -26,7 +26,10 @@ export type ToolDef = {
 }
 
 /** The listing is fixed when the server starts; the per-call role check in callTool stays authoritative. */
-export function toolsFor(tools: readonly ToolDef[], set: 'planner' | 'worker'): ToolDef[] {
+export function toolsFor(tools: readonly ToolDef[], set: 'all' | 'planner' | 'worker'): ToolDef[] {
+  if (set === 'all') {
+    return [...tools]
+  }
   return tools.filter((tool) =>
     set === 'planner' ? tool.roles.includes('planner') : tool.roles.some((role) => WORKER_ROLES.includes(role)),
   )

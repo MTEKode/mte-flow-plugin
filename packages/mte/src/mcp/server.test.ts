@@ -6,6 +6,8 @@ import { Client } from '@modelcontextprotocol/client'
 import { InMemoryTransport } from '@modelcontextprotocol/server'
 import { memoryDbPath } from '../memory/memory-database.ts'
 import { expect } from '../test-support/expect.ts'
+import { writeDispatch, writeWorkerMarker } from '../wiring/dispatch-record.ts'
+import type { OrcaResult, OrcaRunner } from '../wiring/orca.ts'
 import { writePlanner } from '../wiring/state.ts'
 import { createMcpServer } from './server.ts'
 
@@ -22,12 +24,14 @@ const NINE = [
 ]
 
 const PLANNER_TOOLS = [...NINE, 'reopen_brainstorming', 'set_phase', 'dispatch_worker', 'message_worker', 'answer_worker'].sort()
+const WORKER_TOOLS = ['ask_planner', 'finish', 'report_verdict', 'request_qa']
+const ALL_TOOLS = [...PLANNER_TOOLS, ...WORKER_TOOLS].sort()
 
 type Session = { client: Client; close(): Promise<void> }
 
 // Connects a real SDK client to createMcpServer over a linked in-memory transport pair.
-async function connect(workspaceRoot: string, env: NodeJS.ProcessEnv): Promise<Session> {
-  const server = createMcpServer({ workspaceRoot, version: '0.0.0-test', env })
+async function connect(workspaceRoot: string, env: NodeJS.ProcessEnv, orca?: OrcaRunner): Promise<Session> {
+  const server = createMcpServer({ workspaceRoot, version: '0.0.0-test', env, ...(orca ? { orca } : {}) })
   const [clientSide, serverSide] = InMemoryTransport.createLinkedPair()
   const client = new Client({ name: 'test', version: '0.0.0' })
   await Promise.all([server.connect(serverSide), client.connect(clientSide)])
@@ -57,10 +61,10 @@ describe('createMcpServer', () => {
     rmSync(workspace, { recursive: true, force: true })
   })
 
-  it('lists the nine memory tools plus the phase tools for a planner in an unclaimed repo', async () => {
+  it('lists every tool (planner and worker sets) in an unclaimed unmarked repo', async () => {
     const session = await connect(workspace, {})
     const listed = await session.client.listTools()
-    expect(listed.tools.map((tool) => tool.name).sort()).toEqual(PLANNER_TOOLS)
+    expect(listed.tools.map((tool) => tool.name).sort()).toEqual(ALL_TOOLS)
     for (const tool of listed.tools) {
       expect(tool.inputSchema.type).toBe('object')
     }
@@ -87,21 +91,62 @@ describe('createMcpServer', () => {
     await second.close()
   })
 
-  it('lists exactly the four worker tools and creates no database when another identity holds the claim', async () => {
+  it('lists every tool under a foreign claim, refuses memory calls, and serves them once the caller claims', async () => {
     writePlanner(workspace, { sessionId: 'planner-1' })
+    const session = await connect(workspace, { ORCA_AGENT_SESSION_ID: 'p-new' })
+    expect((await session.client.listTools()).tools.map((tool) => tool.name).sort()).toEqual(ALL_TOOLS)
+    const denied = await call(session, 'record_decision', { feature: 'f', decision: 'leaked?', rationale: 'r' })
+    expect(denied.isError).toBe(true)
+    expect(denied.payload).toEqual({ ok: false, error: 'dispatch_id is required in a worker worktree' })
+    expect(existsSync(memoryDbPath(workspace))).toBe(false)
+    // `mte planner claim --force` by this caller: the same connection now serves memory calls.
+    writePlanner(workspace, { sessionId: 'p-new' })
+    const recorded = await call(session, 'record_decision', { feature: 'f', decision: 'mine', rationale: 'r' })
+    expect(recorded.isError).toBe(false)
+    expect(recorded.payload.ok).toBe(true)
+    await session.close()
+  })
+
+  it('lists only the worker tools in a marked worker worktree', async () => {
+    writeWorkerMarker(workspace, '/planner')
     const session = await connect(workspace, { ORCA_AGENT_SESSION_ID: 'worker-9' })
-    expect((await session.client.listTools()).tools.map((tool) => tool.name).sort()).toEqual([
-      'ask_planner',
-      'finish',
-      'report_verdict',
-      'request_qa'
-    ])
+    expect((await session.client.listTools()).tools.map((tool) => tool.name).sort()).toEqual(WORKER_TOOLS)
     // Unlisted tools are not registered: the SDK refuses the call itself, before any handler or store runs.
     await expect(call(session, 'record_decision', { feature: 'f', decision: 'leaked?', rationale: 'r' })).rejects.toThrow(
       'not found'
     )
     await session.close()
     expect(existsSync(memoryDbPath(workspace))).toBe(false)
+  })
+
+  describe('planner tools that carry a dispatch_id', () => {
+    let calls: string[][]
+    const orca: OrcaRunner = (args): OrcaResult => {
+      calls.push([...args])
+      return { status: 0, stdout: '', stderr: '' }
+    }
+
+    beforeEach(() => {
+      calls = []
+      writePlanner(workspace, { sessionId: 'p' })
+      writeDispatch(workspace, { dispatchId: 'D-7', role: 'coder', taskId: 'T-1', worktree: workspace, startedAt: 'x' })
+    })
+
+    it('message_worker reaches orca for the claimed planner', async () => {
+      const session = await connect(workspace, { ORCA_AGENT_SESSION_ID: 'p' }, orca)
+      const sent = await call(session, 'message_worker', { dispatch_id: 'D-7', subject: 's', body: 'b' })
+      expect(sent.payload).toEqual({ ok: true, data: { sent: true } })
+      expect(calls[0]?.slice(0, 4)).toEqual(['orchestration', 'send', '--to', 'dispatch:D-7'])
+      await session.close()
+    })
+
+    it('answer_worker reaches orca for the claimed planner', async () => {
+      const session = await connect(workspace, { ORCA_AGENT_SESSION_ID: 'p' }, orca)
+      const replied = await call(session, 'answer_worker', { dispatch_id: 'D-7', message_id: 'm-1', body: 'yes' })
+      expect(replied.payload).toEqual({ ok: true, data: { replied: true } })
+      expect(calls[0]?.slice(0, 4)).toEqual(['orchestration', 'reply', '--id', 'm-1'])
+      await session.close()
+    })
   })
 
   it('answers a bad input with isError and "invalid input"', async () => {
@@ -114,7 +159,7 @@ describe('createMcpServer', () => {
 
   it('turns a role error into an ok:false result and opens no database', async () => {
     const session = await connect(workspace, {})
-    const denied = await call(session, 'get_decisions', { dispatch_id: 'nope' })
+    const denied = await call(session, 'finish', { dispatch_id: 'nope', outcome: 'succeeded', summary: 's' })
     expect(denied.isError).toBe(true)
     expect(denied.payload.ok).toBe(false)
     expect(denied.payload.error).toContain('not registered')
@@ -128,7 +173,7 @@ describe('createMcpServer', () => {
     it('lists the planner tools and serves calls when the claim is the caller', async () => {
       writePlanner(workspace, { sessionId: 'p' })
       const session = await connect(workspace, { ORCA_AGENT_SESSION_ID: 'p' })
-      expect((await session.client.listTools()).tools).toHaveLength(14)
+      expect((await session.client.listTools()).tools).toHaveLength(18)
       const recorded = await call(session, 'record_decision', decision)
       expect(recorded.isError).toBe(false)
       expect(recorded.payload.ok).toBe(true)
@@ -163,7 +208,7 @@ describe('createMcpServer', () => {
     const text = (failed.content as { text: string }[])[0]?.text ?? ''
     expect(JSON.parse(text).ok).toBe(false)
     expect(JSON.parse(text).error.length > 0).toBe(true)
-    expect((await session.client.listTools()).tools).toHaveLength(14)
+    expect((await session.client.listTools()).tools).toHaveLength(18)
     await session.close()
   })
 

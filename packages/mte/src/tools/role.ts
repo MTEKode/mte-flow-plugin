@@ -11,15 +11,17 @@ function isPlannerCaller(ws: string, env: NodeJS.ProcessEnv): boolean {
 }
 
 /**
- * Which tool set the server lists, fixed at startup. A worker worktree is never the planner, even with no
- * claim (the marker is what keeps a freshly dispatched worker from listing planner tools). Fails open.
+ * Which tool set the server lists, fixed at startup. A marked worker worktree lists the worker set only (the
+ * marker keeps a freshly dispatched worker from listing planner tools). Anywhere else every tool is listed: the
+ * server starts before `mte planner claim`, so a stale or foreign claim at startup must not leave the new
+ * planner without its tools. The per-call role check decides who may call what. Fails open.
  */
-export function listingSet(ws: string, env: NodeJS.ProcessEnv): 'planner' | 'worker' {
+export function listingSet(ws: string): 'all' | 'worker' {
   try {
-    return !isWorkerWorktree(ws) && isPlannerCaller(ws, env) ? 'planner' : 'worker'
+    return isWorkerWorktree(ws) ? 'worker' : 'all'
   } catch (error) {
     logGuard(ws, `listingSet failed open: ${error instanceof Error ? error.message : String(error)}`)
-    return 'planner'
+    return 'all'
   }
 }
 

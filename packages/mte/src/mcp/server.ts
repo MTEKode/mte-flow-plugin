@@ -8,6 +8,7 @@ import { phaseTools } from '../tools/phase.ts'
 import { plannerTools } from '../tools/planner.ts'
 import { callTool, toolsFor } from '../tools/registry.ts'
 import type { ToolContext, ToolDef, ToolResult } from '../tools/registry.ts'
+import { WORKER_ROLES } from '../tools/registry.ts'
 import { listingSet, resolveRole } from '../tools/role.ts'
 import { workerTools } from '../tools/worker.ts'
 import { runOrca } from '../wiring/orca.ts'
@@ -36,13 +37,21 @@ const wire = (result: ToolResult) => ({
   isError: !result.ok
 })
 
-/** Pulls dispatch_id out of a call's input; anything that is not a non-empty string counts as absent. */
-function dispatchIdOf(input: Record<string, unknown>): string | undefined {
+/**
+ * The dispatch id that picks the caller's role. Only a worker tool's dispatch_id names the caller; a planner
+ * tool's (message_worker, answer_worker) names its target, so it must not turn the planner into that worker.
+ * Anything that is not a non-empty string counts as absent.
+ */
+function dispatchIdOf(def: ToolDef, input: Record<string, unknown>): string | undefined {
+  if (!def.roles.some((role) => WORKER_ROLES.includes(role))) {
+    return undefined
+  }
   return typeof input.dispatch_id === 'string' && input.dispatch_id !== '' ? input.dispatch_id : undefined
 }
 
 /**
- * MCP server over the tool registry. The listing is fixed here (planner or worker set); every call re-resolves
+ * MCP server over the tool registry. The listing is fixed here (every tool, or the worker set in a marked worker
+ * worktree); every call re-resolves
  * the role, which stays authoritative. The memory store opens on first use and closes with the transport.
  */
 export function createMcpServer(opts: McpOptions): McpServer {
@@ -57,16 +66,16 @@ export function createMcpServer(opts: McpOptions): McpServer {
     now: () => new Date()
   }
   const server = new McpServer({ name: SERVER_NAME, version: opts.version }, {
-    // Advertised even when the listing is empty (foreign caller), so tools/list answers [] instead of an error.
+    // Advertised even if the listing were empty, so tools/list answers [] instead of an error.
     capabilities: { tools: {} }
   })
-  for (const def of toolsFor(tools, listingSet(opts.workspaceRoot, env))) {
+  for (const def of toolsFor(tools, listingSet(opts.workspaceRoot))) {
     server.registerTool(
       def.name,
       { description: def.description, inputSchema: fromJsonSchema(def.inputSchema as JsonSchemaType, PASS_THROUGH) },
       async (args: unknown) => {
         const input = typeof args === 'object' && args !== null && !Array.isArray(args) ? (args as Record<string, unknown>) : {}
-        const role = resolveRole(opts.workspaceRoot, env, dispatchIdOf(input))
+        const role = resolveRole(opts.workspaceRoot, env, dispatchIdOf(def, input))
         if (typeof role !== 'string') {
           return wire({ ok: false, error: role.error })
         }

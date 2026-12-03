@@ -21,6 +21,10 @@ describe('toolsFor', () => {
     expect(toolsFor(tools, 'planner').map((t) => t.name)).toEqual(['plan', 'both'])
   })
 
+  it('all set keeps every tool', () => {
+    expect(toolsFor(tools, 'all').map((t) => t.name)).toEqual(['plan', 'finish', 'both'])
+  })
+
   it('WORKER_ROLES excludes planner', () => {
     expect(WORKER_ROLES).toEqual(['explorer', 'coder', 'validator', 'qa', 'aux'])
   })
