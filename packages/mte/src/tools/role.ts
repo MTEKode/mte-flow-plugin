@@ -23,12 +23,24 @@ export function listingSet(ws: string, env: NodeJS.ProcessEnv): 'planner' | 'wor
   }
 }
 
+/** A supplied dispatch id never fails open: a worker must not escalate to planner through a bad id or a corrupt record. */
+function roleOfDispatch(ws: string, dispatchId: string): Role | { error: string } {
+  let record: ReturnType<typeof readDispatch>
+  try {
+    record = readDispatch(ws, dispatchId)
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    logGuard(ws, `resolveRole: dispatch ${dispatchId} unreadable: ${message}`)
+    return { error: message.startsWith('invalid dispatch id') ? message : `dispatch ${dispatchId} record is unreadable` }
+  }
+  return record === null ? { error: `dispatch ${dispatchId} is not registered yet; retry in a few seconds` } : record.role
+}
+
 /** Per-call role check (authoritative over the listing). Fails open to planner on internal errors. */
 export function resolveRole(ws: string, env: NodeJS.ProcessEnv, dispatchId?: string): Role | { error: string } {
   try {
     if (dispatchId !== undefined) {
-      const record = readDispatch(ws, dispatchId)
-      return record === null ? { error: `dispatch ${dispatchId} is not registered yet; retry in a few seconds` } : record.role
+      return roleOfDispatch(ws, dispatchId)
     }
     if (isWorkerWorktree(ws)) {
       return { error: NEEDS_DISPATCH_ID }

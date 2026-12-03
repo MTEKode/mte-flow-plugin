@@ -1,8 +1,9 @@
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, describe, it } from 'node:test'
+import { gitCommonDir } from './state.ts'
 import { expect } from '../test-support/expect.ts'
 import {
   findDispatchByIdentity,
@@ -64,6 +65,18 @@ describe('dispatch records', () => {
   it('rejects dispatch ids that are not safe file names', () => {
     expect(() => readDispatch(main, '../x')).toThrow()
     expect(() => writeDispatch(main, record('a/b'))).toThrow()
+    expect(() => readDispatch(main, '..')).toThrow()
+    expect(() => readDispatch(main, '.')).toThrow()
+  })
+
+  it('findDispatchByIdentity skips a corrupt file and still finds the valid record', () => {
+    const who = { sessionId: 'S-corrupt' }
+    writeDispatch(main, record('C-ok', { identity: who }))
+    const dir = join(gitCommonDir(main) as string, 'mte', 'dispatches')
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, 'C-bad.json'), '{not json')
+    writeFileSync(join(dir, 'we ird.json'), '{}')
+    expect(findDispatchByIdentity(main, who)?.dispatchId).toBe('C-ok')
   })
 
   it('works outside git, under <ws>/.mte/', () => {

@@ -1,7 +1,7 @@
 import { existsSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Role } from '../tools/registry.ts'
-import { MTE_DIR, absoluteGitDir, gitCommonDir, readJsonFile, sameCaller, writeJsonFile } from './state.ts'
+import { MTE_DIR, absoluteGitDir, gitCommonDir, logGuard, readJsonFile, sameCaller, writeJsonFile } from './state.ts'
 import type { Identity } from './state.ts'
 
 export type Verdict = { passed: boolean; findings: { check: string; satisfied: boolean; evidence: string }[]; at: string }
@@ -66,7 +66,13 @@ export function findDispatchByIdentity(ws: string, who: Identity): DispatchRecor
     if (!file.endsWith('.json')) {
       continue
     }
-    const rec = readDispatch(ws, file.slice(0, -'.json'.length))
+    let rec: DispatchRecord | null
+    try {
+      rec = readDispatch(ws, file.slice(0, -'.json'.length))
+    } catch (error) {
+      logGuard(ws, `findDispatchByIdentity skipped ${file}: ${error instanceof Error ? error.message : String(error)}`)
+      continue
+    }
     if (rec === null || rec.finished !== undefined || rec.identity === undefined || !sameCaller(rec.identity, who)) {
       continue
     }

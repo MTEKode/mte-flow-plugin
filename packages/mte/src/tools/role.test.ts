@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { after, before, describe, it } from 'node:test'
 import { expect } from '../test-support/expect.ts'
 import { writeDispatch, writeWorkerMarker } from '../wiring/dispatch-record.ts'
-import { absoluteGitDir, writePlanner } from '../wiring/state.ts'
+import { absoluteGitDir, gitCommonDir, writePlanner } from '../wiring/state.ts'
 import { listingSet, resolveRole } from './role.ts'
 
 let root: string
@@ -85,5 +85,23 @@ describe('role resolution', () => {
     writeFileSync(join(dir, 'planner.json'), '{not json')
     expect(resolveRole(ws, as('W'))).toBe('planner')
     expect(listingSet(ws, as('W'))).toBe('planner')
+  })
+
+  it('a bad dispatch id or a corrupt record is an error, never planner', () => {
+    const ws = repo()
+    expect(resolveRole(ws, as('W'), '../x')).toEqual({ error: 'invalid dispatch id: ../x' })
+    const dir = join(gitCommonDir(ws) as string, 'mte', 'dispatches')
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, 'D-bad.json'), '{not json')
+    expect(resolveRole(ws, as('W'), 'D-bad')).toEqual({ error: 'dispatch D-bad record is unreadable' })
+  })
+
+  it('a worker marker plus a valid dispatch id resolves to the record role', () => {
+    const ws = repo()
+    const child = join(root, 'child-valid')
+    git(ws, ['worktree', 'add', '-q', child, '-b', 'child-valid'])
+    writeWorkerMarker(child, ws)
+    writeDispatch(ws, { dispatchId: 'D-9', role: 'coder', taskId: 'T-1', worktree: child, startedAt: 'x' })
+    expect(resolveRole(child, as('W'), 'D-9')).toBe('coder')
   })
 })
