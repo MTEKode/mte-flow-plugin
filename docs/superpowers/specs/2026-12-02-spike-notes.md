@@ -60,3 +60,44 @@ The package exists. No `peerDependencies` or `peerDependenciesMeta` are printed,
 Rule: if the receipt or env exposes a worker identity before the worker's first tool call, `dispatch_id` becomes optional and binds by identity at dispatch time; otherwise it stays required.
 
 No evidence was gathered (steps 1-2 blocked), so the rule's condition is not shown: `dispatch_id` STAYS REQUIRED as planned. Re-run steps 1-4 from a session in the fixture repo to revisit.
+
+## Addendum — read-only evidence gathered by the controller (steps 1–4 could not run)
+
+The live spike was blocked: this repo holds a planner claim from a closed session
+(`orca agent show` reports `places: []`), so the guard denied `run-create`. Not worked around.
+Evidence below comes from read-only commands against past dispatches.
+
+### Dispatch and worker shape (`orca orchestration worker-show --dispatch <id> --json --full`)
+
+```json
+{ "ok": true, "result": {
+  "dispatch": { "id": "ctx_…", "runId": "run_…", "taskId": "task_…", "assigneeHandle": "structworker_<uuid>", "status": "completed" },
+  "worker": { "dispatchId": "ctx_…", "state": "succeeded", "worktreeId": "<repoId>::<abs path>", "agentTerminalHandle": "structworker_<uuid>",
+    "effects": [ { "kind": "terminal", "role": "agent", "id": "structworker_<uuid>", "sessionId": "<uuid>", "surface": "background" } ] } } }
+```
+
+`worker-list --json` rows: `{ dispatchId, taskId, state, liveness, terminal, terminalState, workspace, host }`.
+Dispatch ids look like `ctx_c975c7a93b9b`, task ids `task_…`, run ids `run_…`.
+
+### Worktree shape (`orca worktree current --json`)
+
+`result.worktree.path` is the absolute path; `result.worktree.id` is `<repoId>::<path>`.
+
+### Rulings for later tasks
+
+- `worker-start --json` receipt was not observed. Read the dispatch id from the first present of
+  `result.dispatch.id`, `result.dispatchId`, `result.worker.dispatchId`; fail with the raw stdout otherwise.
+- After `worker-start`, call `worker-show --dispatch <id> --json --full` and store
+  `identity = { sessionId: <terminal effect sessionId>, terminalHandle: <agentTerminalHandle> }` in the
+  dispatch record when present (best effort). Whether the worker's env carries the same values is unverified.
+- `orca worktree create --json`: read the path from `result.worktree.path`.
+- A `new-child` worktree is a plain `git worktree add`: untracked `.mcp.json` / `.claude/settings.json`
+  are absent there, so `mte install --worker` is required.
+- Project MCP approval inside a worker was not observed. `mte install --worker` writes
+  `.claude/settings.local.json` with `enabledMcpjsonServers: ["mte"]` (merged); verify in the e2e run.
+- SDK: pin `@modelcontextprotocol/server` `2.4.0` (no peer dependencies).
+
+## Decision (updated)
+
+`dispatch_id` stays required on worker tools. Identity is also bound at dispatch time when
+`worker-show` exposes it, so the worker Stop hook can work before the worker's first tool call.
