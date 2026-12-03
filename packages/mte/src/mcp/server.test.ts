@@ -87,10 +87,15 @@ describe('createMcpServer', () => {
     await second.close()
   })
 
-  it('lists nothing and creates no database when another identity holds the claim', async () => {
+  it('lists exactly the four worker tools and creates no database when another identity holds the claim', async () => {
     writePlanner(workspace, { sessionId: 'planner-1' })
     const session = await connect(workspace, { ORCA_AGENT_SESSION_ID: 'worker-9' })
-    expect((await session.client.listTools()).tools).toEqual([])
+    expect((await session.client.listTools()).tools.map((tool) => tool.name).sort()).toEqual([
+      'ask_planner',
+      'finish',
+      'report_verdict',
+      'request_qa'
+    ])
     // Unlisted tools are not registered: the SDK refuses the call itself, before any handler or store runs.
     await expect(call(session, 'record_decision', { feature: 'f', decision: 'leaked?', rationale: 'r' })).rejects.toThrow(
       'not found'

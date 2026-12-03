@@ -9,6 +9,7 @@ import { plannerTools } from '../tools/planner.ts'
 import { callTool, toolsFor } from '../tools/registry.ts'
 import type { ToolContext, ToolDef, ToolResult } from '../tools/registry.ts'
 import { listingSet, resolveRole } from '../tools/role.ts'
+import { workerTools } from '../tools/worker.ts'
 import { runOrca } from '../wiring/orca.ts'
 import type { OrcaRunner } from '../wiring/orca.ts'
 
@@ -16,7 +17,7 @@ export const SERVER_NAME = 'mte'
 
 /** Every tool the engine knows; the role-based listing narrows it per server start. */
 export function allTools(): ToolDef[] {
-  return [...memoryTools(), ...phaseTools(), ...plannerTools()]
+  return [...memoryTools(), ...phaseTools(), ...plannerTools(), ...workerTools()]
 }
 
 type McpOptions = { workspaceRoot: string; version: string; env?: NodeJS.ProcessEnv; orca?: OrcaRunner }
