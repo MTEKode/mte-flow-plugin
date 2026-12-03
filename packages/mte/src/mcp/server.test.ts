@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, it } from 'node:test'
@@ -113,6 +113,51 @@ describe('createMcpServer', () => {
     expect(denied.payload.error).toContain('not registered')
     await session.close()
     expect(existsSync(memoryDbPath(workspace))).toBe(false)
+  })
+
+  describe('planner identity', () => {
+    const decision = { feature: 'f', decision: 'd', rationale: 'r' }
+
+    it('lists nine tools and serves calls when the claim is the caller', async () => {
+      writePlanner(workspace, { sessionId: 'p' })
+      const session = await connect(workspace, { ORCA_AGENT_SESSION_ID: 'p' })
+      expect((await session.client.listTools()).tools).toHaveLength(9)
+      const recorded = await call(session, 'record_decision', decision)
+      expect(recorded.isError).toBe(false)
+      expect(recorded.payload.ok).toBe(true)
+      await session.close()
+    })
+
+    it('keeps serving the same identity when it claims after startup', async () => {
+      const session = await connect(workspace, { ORCA_AGENT_SESSION_ID: 'p' })
+      writePlanner(workspace, { sessionId: 'p' })
+      expect((await call(session, 'record_decision', decision)).isError).toBe(false)
+      await session.close()
+    })
+
+    it('refuses with a role error when another identity claims after startup, writing nothing', async () => {
+      const session = await connect(workspace, { ORCA_AGENT_SESSION_ID: 'p' })
+      writePlanner(workspace, { sessionId: 'other' })
+      const denied = await call(session, 'record_decision', decision)
+      expect(denied.isError).toBe(true)
+      expect(denied.payload.ok).toBe(false)
+      expect(typeof denied.payload.error).toBe('string')
+      await session.close()
+      expect(existsSync(memoryDbPath(workspace))).toBe(false)
+    })
+  })
+
+  it('reports a store that cannot open as an error and keeps answering', async () => {
+    // The DB path's parent is a regular file, so the lazy open fails inside the call.
+    writeFileSync(join(workspace, '.mte'), 'not a directory')
+    const session = await connect(workspace, {})
+    const failed = await session.client.callTool({ name: 'get_decisions', arguments: {} })
+    expect(failed.isError).toBe(true)
+    const text = (failed.content as { text: string }[])[0]?.text ?? ''
+    expect(JSON.parse(text).ok).toBe(false)
+    expect(JSON.parse(text).error.length > 0).toBe(true)
+    expect((await session.client.listTools()).tools).toHaveLength(9)
+    await session.close()
   })
 
   it('refuses unknown tools', async () => {
