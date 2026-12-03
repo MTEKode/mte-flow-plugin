@@ -155,7 +155,7 @@ function installUserSkill(home: string, dir: string): boolean {
 
 const HOOK_ASSETS: [string, string[]][] = [
   ['PreToolUse', ['claude-hook.json', 'claude-ask-hook.json']],
-  ['Stop', ['claude-stop-hook.json']],
+  ['Stop', ['claude-stop-hook.json', 'claude-worker-stop-hook.json']],
   ['SessionStart', ['claude-session-hook.json']]
 ]
 

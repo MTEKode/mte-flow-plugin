@@ -11,6 +11,7 @@ import { phaseCommand, phaseShowCommand } from './commands/phase.ts'
 import { pinGetCommand, pinSetCommand } from './commands/pin.ts'
 import { plannerClaimCommand, plannerReleaseCommand, plannerShowCommand } from './commands/planner.ts'
 import { statusCommand } from './commands/status.ts'
+import { workerStopCommand } from './commands/worker-stop.ts'
 import { readPackageVersion } from './version.ts'
 
 /**
@@ -34,6 +35,7 @@ export const COMMANDS: Record<string, Command> = {
   phase: phaseCommand,
   'phase show': phaseShowCommand,
   status: statusCommand,
+  'worker-stop': workerStopCommand,
   install: installCommand
 }
 
@@ -54,6 +56,7 @@ Usage:
   mte planner release [--workspace <path>]                                drop the planner claim (next claim needs no --force)
   mte phase show [--json] [--workspace <path>] | mte phase --claude-hook   the run's current phase (recorded by the Claude Stop hook)
   mte status [--json] [--workspace <path>]                                planner claim, worker pins, run phase and run id (always exit 0)
+  mte worker-stop --claude-hook                                           Stop hook: blocks a worker once before it calls finish / report_verdict
   mte install [--workspace <path>]                                        wire skill, Claude hook and memory MCP
   mte install --worker --planner-worktree <path> [--workspace <path>]     install into a coder's child worktree (no tracked files touched)
   mte install --user                                                      install the mte-flow skill in ~/.claude/skills

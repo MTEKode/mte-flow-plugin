@@ -1,0 +1,3 @@
+{
+  "hooks": [{ "type": "command", "command": "mte worker-stop --claude-hook" }]
+}

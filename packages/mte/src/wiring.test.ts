@@ -579,7 +579,7 @@ describe('mte install', () => {
 
     const settings = JSON.parse(readFileSync(join(ws, '.claude/settings.json'), 'utf8'))
     assert.deepEqual(settings.permissions, { allow: ['Bash(ls)'] })
-    assert.deepEqual(settings.hooks.Stop, [{ hooks: [{ type: 'command', command: 'mte phase --claude-hook' }] }])
+    assert.deepEqual(settings.hooks.Stop, [{ hooks: [{ type: 'command', command: 'mte phase --claude-hook' }] }, { hooks: [{ type: 'command', command: 'mte worker-stop --claude-hook' }] }])
     assert.equal(settings.hooks.PreToolUse.length, 3)
     const mcp = JSON.parse(readFileSync(join(ws, '.mcp.json'), 'utf8'))
     assert.deepEqual(Object.keys(mcp.mcpServers), ['other', 'mte'])
