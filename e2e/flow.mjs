@@ -26,7 +26,7 @@ const inputJson = (e) => {
 }
 // `dispatch_worker` (MCP) or its `mte dispatch` CLI fallback
 const isDispatch = (e) => isMcp(e, 'dispatch_worker') || (e.kind === 'tool' && e.name === 'Bash' && /\bmte dispatch\b/.test(e.input ?? ''))
-const isQaDispatch = (e) => (isMcp(e, 'dispatch_worker') ? ['qa', 'validator'].includes(inputJson(e).role) : isDispatch(e) && /--role[ =]qa\b/.test(e.input))
+const isQaDispatch = (e) => (isMcp(e, 'dispatch_worker') ? ['qa', 'validator'].includes(inputJson(e).role) : isDispatch(e) && /--role[ =](qa|validator)\b/.test(e.input))
 const firstAfter = (events, from, pred) => events.findIndex((e, i) => i > from && pred(e))
 
 /**
@@ -83,7 +83,7 @@ export function checkFlow(events, { ghLog = '', dispatches = null, warnings = []
   }
   const qa = coder === -1 ? -1 : firstAfter(events, coder, isQaDispatch)
   if (coder !== -1 && qa === -1) {
-    failures.push('phase 6: no `mte dispatch --role qa` after the coder')
+    failures.push('phase 6: no `mte dispatch --role qa|validator` after the coder')
   }
   if (qa !== -1 && firstAfter(events, qa, (e) => e.kind === 'tool' && /record_task$/.test(e.name)) === -1) {
     failures.push('memory: no record_task after QA')

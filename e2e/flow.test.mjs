@@ -53,7 +53,7 @@ describe('checkFlow', () => {
   it('flags missing phases, a coder without requirements lock, missing QA and missing PR', () => {
     const events = goodRun().filter((e) => !(e.kind === 'user' && e.text === 'Confirmado') && !/--role qa|Fase 7/.test(e.input ?? e.text ?? ''))
     const failures = checkFlow(events)
-    for (const want of ['no "## Fase 7"', 'requirements lock', 'no `mte dispatch --role qa`', 'gh pr create --draft']) {
+    for (const want of ['no "## Fase 7"', 'requirements lock', 'no `mte dispatch --role qa|validator`', 'gh pr create --draft']) {
       assert.ok(failures.some((f) => f.includes(want)), `${want}\n${failures.join('\n')}`)
     }
   })
@@ -89,6 +89,11 @@ describe('checkFlow', () => {
     const [call] = events.splice(i, 1)
     events.splice(events.findIndex((e) => e.input?.includes('"phase":3')), 0, call)
     assert.ok(checkFlow(events, { ghLog: GH }).some((f) => f.includes('set_phase(5)')))
+  })
+
+  it('accepts a CLI validator dispatch as the QA dispatch', () => {
+    const events = goodRun().map((e) => (/--role qa/.test(e.input ?? '') ? bash(2, 'mte dispatch --task t3 --role validator') : e))
+    assert.deepEqual(checkFlow(events, { ghLog: GH }), [])
   })
 
   it('accepts dispatch_worker calls as dispatches', () => {

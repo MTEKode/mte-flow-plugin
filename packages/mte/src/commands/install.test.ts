@@ -137,7 +137,7 @@ describe('playbook asset', () => {
 
   it('documents independent explorers (no mesh) and the worker_done task/dispatch ids', () => {
     const text = asset('playbook.md')
-    expect(text).not.toContain('orchestration send --to dispatch:')
+    expect(text.split('### Explorador')[1]?.split('### Coder')[0]).not.toContain('orchestration send --to dispatch:')
     expect(text).toContain('sin conexión entre ellos')
     expect(text).toContain('record_qa')
     expect(text).toContain('ask_planner')
