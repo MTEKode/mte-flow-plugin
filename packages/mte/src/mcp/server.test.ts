@@ -21,6 +21,8 @@ const NINE = [
   'supersede_decision'
 ]
 
+const PLANNER_TOOLS = [...NINE, 'reopen_brainstorming', 'set_phase'].sort()
+
 type Session = { client: Client; close(): Promise<void> }
 
 // Connects a real SDK client to createMcpServer over a linked in-memory transport pair.
@@ -55,10 +57,10 @@ describe('createMcpServer', () => {
     rmSync(workspace, { recursive: true, force: true })
   })
 
-  it('lists exactly the nine memory tools for a planner in an unclaimed repo', async () => {
+  it('lists the nine memory tools plus the phase tools for a planner in an unclaimed repo', async () => {
     const session = await connect(workspace, {})
     const listed = await session.client.listTools()
-    expect(listed.tools.map((tool) => tool.name).sort()).toEqual(NINE)
+    expect(listed.tools.map((tool) => tool.name).sort()).toEqual(PLANNER_TOOLS)
     for (const tool of listed.tools) {
       expect(tool.inputSchema.type).toBe('object')
     }
@@ -118,10 +120,10 @@ describe('createMcpServer', () => {
   describe('planner identity', () => {
     const decision = { feature: 'f', decision: 'd', rationale: 'r' }
 
-    it('lists nine tools and serves calls when the claim is the caller', async () => {
+    it('lists the planner tools and serves calls when the claim is the caller', async () => {
       writePlanner(workspace, { sessionId: 'p' })
       const session = await connect(workspace, { ORCA_AGENT_SESSION_ID: 'p' })
-      expect((await session.client.listTools()).tools).toHaveLength(9)
+      expect((await session.client.listTools()).tools).toHaveLength(11)
       const recorded = await call(session, 'record_decision', decision)
       expect(recorded.isError).toBe(false)
       expect(recorded.payload.ok).toBe(true)
@@ -156,7 +158,7 @@ describe('createMcpServer', () => {
     const text = (failed.content as { text: string }[])[0]?.text ?? ''
     expect(JSON.parse(text).ok).toBe(false)
     expect(JSON.parse(text).error.length > 0).toBe(true)
-    expect((await session.client.listTools()).tools).toHaveLength(9)
+    expect((await session.client.listTools()).tools).toHaveLength(11)
     await session.close()
   })
 

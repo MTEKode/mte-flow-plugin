@@ -4,6 +4,7 @@ import { StdioServerTransport } from '@modelcontextprotocol/server/stdio'
 import { openWorkspaceMemoryStore } from '../memory/memory-migration.ts'
 import type { MemoryStore } from '../memory/memory-store.ts'
 import { memoryTools } from '../tools/memory.ts'
+import { phaseTools } from '../tools/phase.ts'
 import { callTool, toolsFor } from '../tools/registry.ts'
 import type { ToolContext, ToolDef, ToolResult } from '../tools/registry.ts'
 import { listingSet, resolveRole } from '../tools/role.ts'
@@ -14,7 +15,7 @@ export const SERVER_NAME = 'mte'
 
 /** Every tool the engine knows; the role-based listing narrows it per server start. */
 export function allTools(): ToolDef[] {
-  return [...memoryTools()]
+  return [...memoryTools(), ...phaseTools()]
 }
 
 type McpOptions = { workspaceRoot: string; version: string; env?: NodeJS.ProcessEnv; orca?: OrcaRunner }

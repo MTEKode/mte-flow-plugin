@@ -71,8 +71,11 @@ export const phaseCommand: Command = ({ flags, cwd }) => {
     const last = typeof payload.last_assistant_message === 'string' ? phaseIn(payload.last_assistant_message) : null
     const found = last ?? lastPhase(tail(payload.transcript_path))
     const current = readPhase(root)
+    if (current?.source === 'tool') {
+      return 0 // set_phase is authoritative: a scraped header never overwrites it
+    }
     if (found && (current?.phase !== found.phase || current.name !== found.name)) {
-      writePhase(root, found.phase, found.name)
+      writePhase(root, found.phase, found.name, { source: 'hook' })
     }
   } catch (error) {
     logGuard(root, `phase hook failed open: ${error instanceof Error ? error.message : String(error)}`)

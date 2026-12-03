@@ -704,7 +704,7 @@ describe('mte phase', () => {
     assert.equal(res.stdout, '') // a Stop hook that prints nothing never blocks the stop
     assert.deepEqual(show(ws), { phase: null }) // a worker's transcript never moves the run
     assert.equal(hook(ws, path, 'p').status, 0)
-    assert.deepEqual({ ...show(ws), at: '' }, { phase: 3, name: 'Grill me', at: '' })
+    assert.deepEqual({ ...show(ws), at: '' }, { phase: 3, name: 'Grill me', at: '', source: 'hook' })
     mte(ws, ['planner', 'claim', '--session-id', 'p2', '--force'])
     assert.deepEqual(show(ws), { phase: null })
   })

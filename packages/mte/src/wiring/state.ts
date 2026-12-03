@@ -90,7 +90,15 @@ export function absoluteGitDir(ws: string): string | null {
 }
 
 /** The run's current phase, as the planner last announced it (`## Fase N — name`); lives beside the planner claim. */
-export type RunPhase = { phase: number; name: string; at: string }
+export type RunPhase = {
+  phase: number
+  name: string
+  at: string
+  /** Who wrote it: the `set_phase` tool or the Stop hook that scrapes `## Fase N`. The tool's word is final. */
+  source?: 'tool' | 'hook'
+  size?: string
+  runId?: string
+}
 const phasePath = (ws: string): string => join(plannerPath(ws), '..', 'phase.json')
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -187,11 +195,26 @@ export function removePlanner(ws: string): boolean {
 export function readPhase(ws: string): RunPhase | null {
   const raw = readJsonFile(phasePath(ws))
   const phase = raw?.phase
-  return typeof phase === 'number' && Number.isInteger(phase) ? { phase, name: optString(raw?.name) ?? '', at: optString(raw?.at) ?? '' } : null
+  if (typeof phase !== 'number' || !Number.isInteger(phase)) {
+    return null
+  }
+  const row: RunPhase = { phase, name: optString(raw?.name) ?? '', at: optString(raw?.at) ?? '' }
+  if (raw?.source === 'tool' || raw?.source === 'hook') {
+    row.source = raw.source
+  }
+  const size = optString(raw?.size)
+  const runId = optString(raw?.runId)
+  if (size !== undefined) {
+    row.size = size
+  }
+  if (runId !== undefined) {
+    row.runId = runId
+  }
+  return row
 }
 
-export function writePhase(ws: string, phase: number, name: string): RunPhase {
-  const row = { phase, name, at: new Date().toISOString() }
+export function writePhase(ws: string, phase: number, name: string, extra: Pick<RunPhase, 'source' | 'size' | 'runId'> = {}): RunPhase {
+  const row: RunPhase = { phase, name, at: new Date().toISOString(), ...extra }
   writeJsonFile(phasePath(ws), row)
   return row
 }

@@ -46,6 +46,8 @@ export type MemoryStore = TaskStore & {
   search_qa(query: string, limit?: number): QaRow[]
   save_note(kind: string, topic: string, content: string): NoteRow
   search_notes(query: string, limit?: number): NoteRow[]
+  /** Newest note of `kind` and `topic` (by created_at, then id), or null. */
+  latest_note(kind: string, topic: string): NoteRow | null
   close(): void
 }
 
@@ -59,6 +61,8 @@ const SEARCH_QA = `SELECT q.id, q.step_id, q.topic, q.question, q.answer, q.time
 FROM qa_fts JOIN qa_log AS q ON q.id = qa_fts.rowid
 WHERE qa_fts MATCH ? ORDER BY qa_fts.rank LIMIT ?`
 const SELECT_NOTE_BY_ID = 'SELECT id, kind, topic, content, created_at FROM notes WHERE id = ?'
+const LATEST_NOTE = `SELECT id, kind, topic, content, created_at FROM notes
+WHERE kind = ? AND topic = ? ORDER BY created_at DESC, id DESC LIMIT 1`
 const INSERT_DECISION =
   'INSERT INTO decisions (feature, decision, rationale, affected_files) VALUES (?, ?, ?, ?)'
 const SEARCH_NOTES = `SELECT n.id, n.kind, n.topic, n.content, n.created_at
@@ -238,6 +242,11 @@ export function createMemoryStore(db: SqliteConnection): MemoryStore {
 
     search_notes(query, limit = 5) {
       return ftsSearch(SEARCH_NOTES, toNoteRow, query, limit)
+    },
+
+    latest_note(kind, topic) {
+      const row = db.prepare(LATEST_NOTE).get(kind, topic)
+      return row === undefined ? null : toNoteRow(row)
     },
 
     close() {
