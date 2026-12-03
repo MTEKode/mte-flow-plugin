@@ -765,8 +765,15 @@ describe('AskUserQuestion hook', () => {
     assert.equal(out.permissionDecision, 'deny')
     assert.equal(
       out.permissionDecisionReason,
-      'AskUserQuestion is only for phase 3 (grill me); you are in phase 2. If you are opening grill me, call set_phase(3) first.'
+      'AskUserQuestion is only for phase 3 (grill me); you are in phase 2. If you are opening grill me, call set_phase(3) first. If the MTE run is over, run `mte planner release`.'
     )
+  })
+
+  it('allows phase 8: the phase outlives a finished run with its claim', () => {
+    const ws = repo()
+    writePlanner(ws, { sessionId: 'p' })
+    writePhase(ws, 8, 'PR en draft')
+    assert.equal(ask(ws, 'p').stdout.trim(), '')
   })
 
   it('allows phase 3, no phase file, and a caller that is not the planner', () => {

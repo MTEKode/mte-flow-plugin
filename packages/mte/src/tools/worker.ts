@@ -1,6 +1,7 @@
 import { readDispatch, updateDispatch } from '../wiring/dispatch-record.ts'
 import type { DispatchRecord, Verdict } from '../wiring/dispatch-record.ts'
-import { identityFromEnv, hasIdentity } from '../wiring/state.ts'
+import { identityFromEnv, hasIdentity, logGuard, readPlanner, sameCaller } from '../wiring/state.ts'
+import type { Identity } from '../wiring/state.ts'
 import { orcaError, withBodyFile } from './body-file.ts'
 import type { Role, ToolContext, ToolDef, ToolResult } from './registry.ts'
 
@@ -28,9 +29,24 @@ function parseFindings(value: unknown): Findings | string {
   return value as Findings
 }
 
+const ASK_TOOLS = ['ask_planner', 'request_qa']
+
+/** True when the caller holds the planner claim. A role check: an unreadable claim fails open (not the planner). */
+function isClaimedPlanner(ws: string, identity: Identity): boolean {
+  try {
+    const claim = readPlanner(ws)
+    return claim !== null && sameCaller(claim, identity)
+  } catch (error) {
+    logGuard(ws, `worker tool planner check failed open: ${error instanceof Error ? error.message : String(error)}`)
+    return false
+  }
+}
+
 /**
  * Loads the record every worker tool works on and stores the caller's identity on first contact. `ask_planner`
- * passes `allowFinished` because a finished worker may still need an answer.
+ * passes `allowFinished` because a finished worker may still need an answer. The claimed planner is refused, so
+ * its identity never lands on a worker's record. A worker calling anything but an ask has been answered, so a
+ * pending ask is cleared here (the planner may not have passed dispatch_id to answer_worker).
  */
 function load(ctx: ToolContext, tool: string, input: Record<string, unknown>, allowFinished = false): DispatchRecord | ToolResult {
   const dispatchId = input.dispatch_id
@@ -41,12 +57,18 @@ function load(ctx: ToolContext, tool: string, input: Record<string, unknown>, al
   if (record === null) {
     return { ok: false, error: `dispatch ${dispatchId} is not registered yet; retry in a few seconds` }
   }
+  const identity = identityFromEnv(ctx.env)
+  if (isClaimedPlanner(ctx.workspaceRoot, identity)) {
+    return { ok: false, error: `${tool}: the planner cannot call a worker tool on behalf of dispatch ${dispatchId}` }
+  }
   if (!allowFinished && record.finished !== undefined) {
     return { ok: false, error: `${tool}: dispatch ${dispatchId} is already finished` }
   }
-  const identity = identityFromEnv(ctx.env)
   if (record.identity === undefined && hasIdentity(identity)) {
     record = updateDispatch(ctx.workspaceRoot, dispatchId, { identity }) ?? record
+  }
+  if (record.pendingAsk === true && !ASK_TOOLS.includes(tool)) {
+    record = updateDispatch(ctx.workspaceRoot, dispatchId, { pendingAsk: false }) ?? record
   }
   return record
 }

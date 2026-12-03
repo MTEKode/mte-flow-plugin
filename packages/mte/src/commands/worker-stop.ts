@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { findDispatchByIdentity } from '../wiring/dispatch-record.ts'
-import { hasIdentity, identityFromEnv, logGuard } from '../wiring/state.ts'
+import { hasIdentity, identityFromEnv, logGuard, readPlanner, sameCaller } from '../wiring/state.ts'
 import { resolveWorkspaceRoot, usageError } from './flags.ts'
 import type { Command } from './flags.ts'
 
@@ -22,6 +22,10 @@ export const workerStopCommand: Command = ({ flags, cwd }) => {
     }
     root = resolved
     const who = identityFromEnv(process.env)
+    const claim = readPlanner(root)
+    if (claim !== null && sameCaller(claim, who)) {
+      return 0 // the planner is never held back by a worker's record, even one that carries its identity
+    }
     const record = hasIdentity(who) ? findDispatchByIdentity(root, who) : null
     if (record === null || !['coder', 'validator', 'qa'].includes(record.role)) {
       return 0

@@ -5,6 +5,9 @@ import { identityFromEnv, logGuard, readPhase, readPlanner, sameCaller } from '.
 import { resolveIdentity, resolveWorkspaceRoot, usageError } from './flags.ts'
 import type { Command, Flags } from './flags.ts'
 
+/** Phases where the planner must not ask the user through AskUserQuestion (only 3, grill me, and 8, run over, allow it). */
+const ASK_DENIED_PHASES: readonly number[] = [1, 2, 4, 5, 6, 7]
+
 function claudeDeny(reason: string): string {
   return JSON.stringify({
     hookSpecificOutput: {
@@ -50,8 +53,12 @@ export const guardCommand: Command = ({ flags, cwd }) => {
         logRoot = root
         const claim = readPlanner(root)
         const phase = claim !== null && sameCaller(claim, identityFromEnv(process.env)) ? readPhase(root) : null
-        return phase !== null && phase.phase !== 3
-          ? deny(hook, `AskUserQuestion is only for phase 3 (grill me); you are in phase ${phase.phase}. If you are opening grill me, call set_phase(3) first.`)
+        // Phase 8 is allowed too: it persists with the claim after the run ends, when questions are fair game again.
+        return phase !== null && ASK_DENIED_PHASES.includes(phase.phase)
+          ? deny(
+              hook,
+              `AskUserQuestion is only for phase 3 (grill me); you are in phase ${phase.phase}. If you are opening grill me, call set_phase(3) first. If the MTE run is over, run \`mte planner release\`.`
+            )
           : 0
       }
       if (payload.tool_name !== undefined && payload.tool_name !== 'Bash') {

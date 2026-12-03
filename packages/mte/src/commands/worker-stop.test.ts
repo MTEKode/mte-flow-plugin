@@ -6,6 +6,7 @@ import { after, before, describe, it } from 'node:test'
 import { expect } from '../test-support/expect.ts'
 import { writeDispatch } from '../wiring/dispatch-record.ts'
 import type { DispatchRecord } from '../wiring/dispatch-record.ts'
+import { writePlanner } from '../wiring/state.ts'
 
 const CLI = new URL('../cli.ts', import.meta.url).pathname
 let root: string
@@ -108,6 +109,15 @@ describe('mte worker-stop --claude-hook', () => {
     record(ws, {})
     expect(stop(ws, {}, 'someone-else').stdout).toBe('')
     expect(stop(ws, {}, null).stdout).toBe('')
+  })
+
+  it('allows the claimed planner even when an unfinished coder record carries its identity', () => {
+    const ws = repo('planner')
+    writePlanner(ws, { sessionId: 'w1' })
+    record(ws, {})
+    const res = stop(ws, {})
+    expect(res.status).toBe(0)
+    expect(res.stdout).toBe('')
   })
 
   it('allows on malformed stdin with exit 0', () => {

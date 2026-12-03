@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, it } from 'node:test'
 import { expect } from '../test-support/expect.ts'
 import { readDispatch, writeDispatch } from '../wiring/dispatch-record.ts'
+import { writePlanner } from '../wiring/state.ts'
 import type { DispatchRecord } from '../wiring/dispatch-record.ts'
 import type { OrcaResult, OrcaRunner } from '../wiring/orca.ts'
 import { callTool } from './registry.ts'
@@ -79,6 +80,21 @@ describe('worker tools', () => {
     it('falls back to stdout when stderr is empty', async () => {
       reply = () => ({ status: 1, stdout: ' from stdout \n', stderr: '' })
       expect(await run('coder', 'ask_planner', { question: 'q' })).toEqual({ ok: false, error: 'from stdout' })
+    })
+  })
+
+  describe('pendingAsk', () => {
+    it('is cleared when the worker calls a tool other than an ask (it has been answered)', async () => {
+      writeDispatch(ws, record({ pendingAsk: true }))
+      expect((await run('coder', 'finish', { outcome: 'succeeded', summary: 's' })).ok).toBe(true)
+      expect(readDispatch(ws, 'ctx_1')?.pendingAsk).toBe(false)
+    })
+
+    it('is kept when an ask fails', async () => {
+      writeDispatch(ws, record({ pendingAsk: true }))
+      reply = () => ({ status: 1, stdout: '', stderr: 'down' })
+      expect((await run('coder', 'request_qa', { scope: 's', reason: 'r' })).ok).toBe(false)
+      expect(readDispatch(ws, 'ctx_1')?.pendingAsk).toBe(true)
     })
   })
 
@@ -202,6 +218,23 @@ describe('worker tools', () => {
     it('stores no identity when the caller has none', async () => {
       await run('coder', 'ask_planner', { question: 'q' })
       expect(readDispatch(ws, 'ctx_1')?.identity).toBe(undefined)
+    })
+
+    it('refuses the claimed planner as caller and never binds its identity', async () => {
+      writePlanner(ws, { sessionId: 'planner-1' })
+      env.ORCA_AGENT_SESSION_ID = 'planner-1'
+      expect(await run('coder', 'finish', { outcome: 'succeeded', summary: 's' })).toEqual({
+        ok: false,
+        error: 'finish: the planner cannot call a worker tool on behalf of dispatch ctx_1'
+      })
+      expect(calls).toEqual([])
+      expect(readDispatch(ws, 'ctx_1')?.identity).toBe(undefined)
+    })
+
+    it('still serves a worker whose identity differs from the planner claim', async () => {
+      writePlanner(ws, { sessionId: 'planner-1' })
+      env.ORCA_AGENT_SESSION_ID = 'worker-1'
+      expect((await run('coder', 'ask_planner', { question: 'q' })).ok).toBe(true)
     })
 
     it('answers an unknown dispatch_id with the retryable error', async () => {
