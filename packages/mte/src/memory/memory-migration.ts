@@ -1,7 +1,15 @@
 import { existsSync, realpathSync } from 'node:fs'
-import { legacyMemoryDbPath, memoryDbPath, openMemoryDatabase } from './memory-database.ts'
+import {
+  copyRepoMemory,
+  ensureLocalExclude,
+  legacyMemoryDbPath,
+  memoryDbPath,
+  openMemoryDatabase,
+  repoMemoryDbPath
+} from './memory-database.ts'
 import { createMemoryStore } from './memory-store.ts'
 import type { MemoryStore } from './memory-store.ts'
+import { gitCommonDir } from '../wiring/state.ts'
 import { openSqliteConnection } from './sqlite-connection.ts'
 import type { SqliteConnection } from './sqlite-connection.ts'
 
@@ -71,9 +79,17 @@ export function importLegacyMemory(db: SqliteConnection, legacyPath: string, tar
   return count
 }
 
-/** Opens the repo-wide memory store for a workspace, importing its legacy per-worktree DB once. */
+/** Opens the repo-wide memory store for a workspace: copies the old git-dir DB once, then imports its legacy per-worktree DB once. */
 export function openWorkspaceMemoryStore(workspaceRoot: string): MemoryStore {
   const target = memoryDbPath(workspaceRoot)
+  const common = gitCommonDir(workspaceRoot)
+  if (common !== null) {
+    ensureLocalExclude(common)
+  }
+  const previous = repoMemoryDbPath(workspaceRoot)
+  if (!existsSync(target) && previous !== target && existsSync(previous)) {
+    copyRepoMemory(previous, target)
+  }
   const db = openMemoryDatabase(target)
   try {
     importLegacyMemory(db, legacyMemoryDbPath(workspaceRoot), target)

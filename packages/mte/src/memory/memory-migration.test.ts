@@ -1,10 +1,16 @@
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, it } from 'node:test'
 import { expect } from '../test-support/expect.ts'
-import { legacyMemoryDbPath, memoryDbPath, openMemoryStore } from './memory-database.ts'
+import {
+  ensureLocalExclude,
+  legacyMemoryDbPath,
+  memoryDbPath,
+  openMemoryStore,
+  repoMemoryDbPath
+} from './memory-database.ts'
 import { openWorkspaceMemoryStore } from './memory-migration.ts'
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'mte-repo-memory-')))
@@ -31,7 +37,7 @@ describe('repo-wide memory db', () => {
   it('resolves one DB for every worktree and shares rows between them', () => {
     const { main, linked } = makeRepo('shared')
     expect(memoryDbPath(linked)).toBe(memoryDbPath(main))
-    expect(memoryDbPath(main)).toBe(join(realpathSync(main), '.git', 'mte', 'memory.db'))
+    expect(memoryDbPath(main)).toBe(join(realpathSync(main), '.local', 'mte', 'memory.db'))
     const a = openWorkspaceMemoryStore(main)
     a.record_decision('memory', 'one db per repo', 'shared across worktrees', [])
     a.record_task({ task_id: 'T1', title: 'from A' })
@@ -74,5 +80,68 @@ describe('repo-wide memory db', () => {
     other.close()
 
     expect(readFileSync(oldPath).equals(before)).toBe(true)
+  })
+
+  it('keeps <commonDir>/mte/memory.db for a bare repo', () => {
+    const bare = join(root, 'bare.git')
+    git(root, 'init', '-q', '--bare', bare)
+    expect(memoryDbPath(bare)).toBe(join(realpathSync(bare), 'mte', 'memory.db'))
+    expect(repoMemoryDbPath(bare)).toBe(memoryDbPath(bare))
+  })
+
+  it('repoMemoryDbPath keeps the old git-common-dir location', () => {
+    const { main } = makeRepo('oldpath')
+    expect(repoMemoryDbPath(main)).toBe(join(realpathSync(main), '.git', 'mte', 'memory.db'))
+  })
+
+  it('copies the old repo DB (decision, note, task) once, leaving the old bytes alone', () => {
+    const { main, linked } = makeRepo('copy')
+    const oldPath = repoMemoryDbPath(main)
+    const old = openMemoryStore(oldPath)
+    old.record_decision('feature', 'old decision', 'because', ['src'])
+    old.save_note('lesson', 'topic', 'old note')
+    old.record_task({ task_id: 'T9', title: 'old task' })
+    old.close()
+    const before = readFileSync(oldPath)
+
+    const first = openWorkspaceMemoryStore(linked)
+    expect(existsSync(memoryDbPath(main))).toBe(true)
+    expect(first.get_active_decisions().map((row) => row.decision)).toEqual(['old decision'])
+    expect(first.search_notes('old')).toHaveLength(1)
+    expect(first.get_task('T9').title).toBe('old task')
+    first.save_note('lesson', 'topic', 'fresh note after copy')
+    first.close()
+
+    const second = openWorkspaceMemoryStore(main)
+    expect(second.search_notes('fresh')).toHaveLength(1)
+    expect(second.search_notes('old')).toHaveLength(1)
+    expect(second.get_active_decisions()).toHaveLength(1)
+    second.close()
+    expect(readFileSync(oldPath).equals(before)).toBe(true)
+  })
+
+  it('writes .local/mte/ to info/exclude once and leaves git status clean', () => {
+    const { main } = makeRepo('exclude')
+    openWorkspaceMemoryStore(main).close()
+    openWorkspaceMemoryStore(main).close()
+    const lines = readFileSync(join(main, '.git', 'info', 'exclude'), 'utf8').split('\n')
+    expect(lines.filter((line) => line === '.local/mte/')).toHaveLength(1)
+    const status = spawnSync('git', ['status', '--porcelain'], { cwd: main, encoding: 'utf8' })
+    expect(status.stdout).toBe('')
+  })
+})
+
+describe('ensureLocalExclude', () => {
+  it('creates info/ and does not glue onto a last line without a newline', () => {
+    const dir = join(root, 'excl')
+    mkdirSync(dir)
+    ensureLocalExclude(dir)
+    expect(readFileSync(join(dir, 'info', 'exclude'), 'utf8')).toBe('.local/mte/\n')
+    const other = join(root, 'excl2')
+    mkdirSync(join(other, 'info'), { recursive: true })
+    writeFileSync(join(other, 'info', 'exclude'), 'foo')
+    ensureLocalExclude(other)
+    ensureLocalExclude(other)
+    expect(readFileSync(join(other, 'info', 'exclude'), 'utf8')).toBe('foo\n.local/mte/\n')
   })
 })

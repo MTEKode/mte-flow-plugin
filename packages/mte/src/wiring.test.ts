@@ -244,10 +244,12 @@ describe('review fixes', () => {
     assert.match(mte(free, ['dispatch', '--task', 'T-1'], orca).stdout, /ORCA orchestration worker-start/)
   })
 
-  it('install ignores the SQLite sidecar files', () => {
+  it('install no longer adds the memory DB to .gitignore', () => {
     const ws = repo()
     assert.equal(mte(ws, ['install']).status, 0)
-    assert.ok(readFileSync(join(ws, '.gitignore'), 'utf8').split('\n').includes('.mte/memory.db*'))
+    const lines = readFileSync(join(ws, '.gitignore'), 'utf8').split('\n')
+    assert.ok(!lines.includes('.mte/memory.db*'))
+    assert.ok(lines.includes('.mte/planner.json') && lines.includes('.mte/guard.log'))
   })
 
   it('each worktree has its own planner claim; an old .mte/planner.json is migrated', () => {
@@ -561,7 +563,7 @@ describe('mte install', () => {
     assert.deepEqual(Object.keys(mcp.mcpServers), ['other', 'mte'])
     // Runnable entry: the node that ran the install plus the real CLI file, independent of PATH.
     assert.deepEqual(mcp.mcpServers.mte, { command: process.execPath, args: [realpathSync(CLI), 'mcp'] })
-    assert.deepEqual(readFileSync(join(ws, '.gitignore'), 'utf8').split('\n').slice(0, 2), ['node_modules', '.mte/memory.db*'])
+    assert.deepEqual(readFileSync(join(ws, '.gitignore'), 'utf8').split('\n').slice(0, 2), ['node_modules', '.mte/planner.json'])
   })
 
   it('writes skills under mte-flow, removes only its own old mte skill, leaves a foreign one', () => {

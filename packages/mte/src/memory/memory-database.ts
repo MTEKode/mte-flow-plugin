@@ -1,6 +1,6 @@
 // Ported from spookfish:src/shared/mte/memory-database.ts @ 4c059137f8e
-import { mkdirSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
+import { basename, dirname, join } from 'node:path'
 import { gitCommonDir } from '../wiring/state.ts'
 import { openSqliteConnection } from './sqlite-connection.ts'
 import type { SqliteConnection } from './sqlite-connection.ts'
@@ -123,10 +123,56 @@ export function legacyMemoryDbPath(workspaceRoot: string): string {
   return join(workspaceRoot, '.mte', 'memory.db')
 }
 
-/** Per-repo memory DB shared by every worktree: `<git-common-dir>/mte/memory.db`; outside git, the legacy path. */
-export function memoryDbPath(workspaceRoot: string): string {
+/** Previous per-repo location, `<git-common-dir>/mte/memory.db`: the copy source, and the bare-repo location. */
+export function repoMemoryDbPath(workspaceRoot: string): string {
   const common = gitCommonDir(workspaceRoot)
   return common === null ? legacyMemoryDbPath(workspaceRoot) : join(common, 'mte', 'memory.db')
+}
+
+const LOCAL_EXCLUDE_LINE = '.local/mte/'
+
+/**
+ * Per-repo memory DB shared by every worktree. It lives in the main worktree's `.local/mte/` (visible, never
+ * tracked); a bare repo has no worktree so it keeps `<commonDir>/mte/memory.db`; outside git, the legacy path.
+ */
+export function memoryDbPath(workspaceRoot: string): string {
+  const common = gitCommonDir(workspaceRoot)
+  if (common === null) {
+    return legacyMemoryDbPath(workspaceRoot)
+  }
+  if (basename(common) === '.git') {
+    return join(dirname(common), '.local', 'mte', 'memory.db')
+  }
+  return join(common, 'mte', 'memory.db')
+}
+
+/** Keeps `.local/mte/` out of `git status` through `<commonDir>/info/exclude` (never a tracked file). Once only. */
+export function ensureLocalExclude(commonDir: string): void {
+  const file = join(commonDir, 'info', 'exclude')
+  const text = existsSync(file) ? readFileSync(file, 'utf8') : ''
+  if (text.split('\n').some((line) => line.trim() === LOCAL_EXCLUDE_LINE)) {
+    return
+  }
+  mkdirSync(dirname(file), { recursive: true })
+  appendFileSync(file, `${text === '' || text.endsWith('\n') ? '' : '\n'}${LOCAL_EXCLUDE_LINE}\n`)
+}
+
+/**
+ * Copies a whole DB (tables, FTS, tasks) with `VACUUM INTO`, which reads through the WAL. Does nothing and returns
+ * false when the target already exists, so the copy happens once and later writes are never overwritten.
+ */
+export function copyRepoMemory(from: string, to: string): boolean {
+  if (existsSync(to)) {
+    return false
+  }
+  mkdirSync(dirname(to), { recursive: true })
+  const db = openSqliteConnection(from)
+  try {
+    db.prepare('VACUUM INTO ?').run(to)
+  } finally {
+    db.close()
+  }
+  return true
 }
 
 /** Idempotently applies pragmas + schema (tables + FTS + triggers) to an open DB. */

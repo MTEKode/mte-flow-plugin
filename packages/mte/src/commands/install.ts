@@ -8,7 +8,7 @@ import type { Command } from './flags.ts'
 
 const ASSETS = new URL('../../assets/', import.meta.url)
 
-const GITIGNORE_LINES = ['.mte/memory.db*', '.mte/planner.json', '.mte/guard.log']
+const GITIGNORE_LINES = ['.mte/planner.json', '.mte/guard.log']
 
 /**
  * Runnable `mte` MCP entry: node + the absolute realpath of the CLI file being run
