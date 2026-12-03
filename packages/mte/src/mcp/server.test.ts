@@ -21,7 +21,7 @@ const NINE = [
   'supersede_decision'
 ]
 
-const PLANNER_TOOLS = [...NINE, 'reopen_brainstorming', 'set_phase'].sort()
+const PLANNER_TOOLS = [...NINE, 'reopen_brainstorming', 'set_phase', 'dispatch_worker', 'message_worker', 'answer_worker'].sort()
 
 type Session = { client: Client; close(): Promise<void> }
 
@@ -123,7 +123,7 @@ describe('createMcpServer', () => {
     it('lists the planner tools and serves calls when the claim is the caller', async () => {
       writePlanner(workspace, { sessionId: 'p' })
       const session = await connect(workspace, { ORCA_AGENT_SESSION_ID: 'p' })
-      expect((await session.client.listTools()).tools).toHaveLength(11)
+      expect((await session.client.listTools()).tools).toHaveLength(14)
       const recorded = await call(session, 'record_decision', decision)
       expect(recorded.isError).toBe(false)
       expect(recorded.payload.ok).toBe(true)
@@ -158,7 +158,7 @@ describe('createMcpServer', () => {
     const text = (failed.content as { text: string }[])[0]?.text ?? ''
     expect(JSON.parse(text).ok).toBe(false)
     expect(JSON.parse(text).error.length > 0).toBe(true)
-    expect((await session.client.listTools()).tools).toHaveLength(11)
+    expect((await session.client.listTools()).tools).toHaveLength(14)
     await session.close()
   })
 
