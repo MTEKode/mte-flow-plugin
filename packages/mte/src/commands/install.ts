@@ -153,6 +153,21 @@ function installUserSkill(home: string, dir: string): boolean {
   return true
 }
 
+const EXPLORER_AGENT = '.claude/agents/mte-explorer.md'
+
+/** Writes the explorer subagent; a file at that path without our marker is the user's and stays untouched. */
+function installExplorerAgent(ws: string, lines: string[], worker: boolean): void {
+  const path = join(ws, EXPLORER_AGENT)
+  if (existsSync(path) && !readFileSync(path, 'utf8').includes(MARKER)) {
+    return
+  }
+  const content = asset('agents/mte-explorer.md')
+  if (worker && trackedVeto(ws, EXPLORER_AGENT, lines)(content)) {
+    return
+  }
+  writeIfChanged(path, content)
+}
+
 const HOOK_ASSETS: [string, string[]][] = [
   ['PreToolUse', ['claude-hook.json', 'claude-ask-hook.json']],
   ['Stop', ['claude-stop-hook.json', 'claude-worker-stop-hook.json']],
@@ -199,6 +214,7 @@ function installClaude(ws: string, lines: string[], worker: boolean): void {
   removeGeneratedSkill(ws, '.agents/skills', 'mte')
   removeGeneratedSkill(ws, '.agents/skills', SKILL_DIR)
   installSkill(ws, '.claude/skills')
+  installExplorerAgent(ws, lines, worker)
   const settingsPath = join(ws, '.claude', 'settings.json')
   const veto = (rel: string) => (worker ? trackedVeto(ws, rel, lines) : undefined)
   mergeJson(settingsPath, (doc) => {
