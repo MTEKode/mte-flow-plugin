@@ -78,9 +78,15 @@ export function gitCommonDir(ws: string): string | null {
  * Workers run in the Run home worktree, so they still meet their planner's claim. Outside git: `<ws>/.mte/`.
  */
 function plannerPath(ws: string): string {
+  const dir = absoluteGitDir(ws)
+  return dir === null ? legacyPlannerPath(ws) : join(dir, 'mte', 'planner.json')
+}
+
+/** `git rev-parse --absolute-git-dir` of `ws` (per worktree: `.git/worktrees/<name>` for a linked one), or null outside git. */
+export function absoluteGitDir(ws: string): string | null {
   const res = spawnSync('git', ['rev-parse', '--absolute-git-dir'], { cwd: ws, encoding: 'utf8' })
   const dir = res.status === 0 ? res.stdout.trim() : ''
-  return dir === '' ? legacyPlannerPath(ws) : join(dir, 'mte', 'planner.json')
+  return dir === '' ? null : dir
 }
 
 /** The run's current phase, as the planner last announced it (`## Fase N — name`); lives beside the planner claim. */
@@ -92,7 +98,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 /** Missing file → null. Unreadable/invalid file throws with its path (callers decide: guard fails open, CLI reports). */
-function readJsonFile(path: string): Record<string, unknown> | null {
+export function readJsonFile(path: string): Record<string, unknown> | null {
   if (!existsSync(path)) {
     return null
   }
@@ -108,7 +114,7 @@ function readJsonFile(path: string): Record<string, unknown> | null {
   return parsed
 }
 
-function writeJsonFile(path: string, value: unknown): void {
+export function writeJsonFile(path: string, value: unknown): void {
   mkdirSync(join(path, '..'), { recursive: true })
   const tmp = `${path}.${process.pid}.tmp`
   writeFileSync(tmp, `${JSON.stringify(value, null, 2)}\n`)
