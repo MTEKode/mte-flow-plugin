@@ -1,0 +1,4 @@
+{
+  "matcher": "AskUserQuestion",
+  "hooks": [{ "type": "command", "command": "mte guard --claude-hook" }]
+}

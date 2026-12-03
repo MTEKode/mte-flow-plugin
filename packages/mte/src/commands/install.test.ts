@@ -145,3 +145,17 @@ describe('playbook asset', () => {
     expect(text).toMatch(/worker_done[^\n]*--dispatch-id/)
   })
 })
+
+describe('mte install hooks', () => {
+  const entries = (ws: string, event: string): any[] => readJson(join(ws, '.claude/settings.json')).hooks[event]
+
+  it('adds the AskUserQuestion entry next to the Bash one, once', () => {
+    const ws = workspace('ask-hook')
+    expect(install(ws).status).toBe(0)
+    const matchers = entries(ws, 'PreToolUse').map((e) => e.matcher)
+    expect(matchers).toEqual(['Bash', 'AskUserQuestion'])
+    expect(install(ws).status).toBe(0)
+    expect(entries(ws, 'PreToolUse').length).toBe(2)
+  })
+
+})

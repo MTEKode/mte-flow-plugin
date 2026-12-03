@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, describe, it } from 'node:test'
 import { evaluateCommand } from './wiring/guard-logic.ts'
-import { readPlanner, writePin, writePlanner } from './wiring/state.ts'
+import { readPlanner, writePhase, writePin, writePlanner } from './wiring/state.ts'
 
 const CLI = new URL('./cli.ts', import.meta.url).pathname
 const ASSETS = new URL('../assets/', import.meta.url).pathname
@@ -558,7 +558,7 @@ describe('mte install', () => {
     const settings = JSON.parse(readFileSync(join(ws, '.claude/settings.json'), 'utf8'))
     assert.deepEqual(settings.permissions, { allow: ['Bash(ls)'] })
     assert.deepEqual(settings.hooks.Stop, [{ hooks: [{ type: 'command', command: 'mte phase --claude-hook' }] }])
-    assert.equal(settings.hooks.PreToolUse.length, 2)
+    assert.equal(settings.hooks.PreToolUse.length, 3)
     const mcp = JSON.parse(readFileSync(join(ws, '.mcp.json'), 'utf8'))
     assert.deepEqual(Object.keys(mcp.mcpServers), ['other', 'mte'])
     // Runnable entry: the node that ran the install plus the real CLI file, independent of PATH.
@@ -726,5 +726,50 @@ describe('mte phase', () => {
     mte(ws, ['planner', 'claim', '--session-id', 'p'])
     assert.equal(hook(ws, join(ws, 'nope.jsonl'), 'p').status, 0)
     assert.equal(mte(ws, ['phase']).status, 1)
+  })
+})
+
+describe('AskUserQuestion hook', () => {
+  const ask = (ws: string, id: string) =>
+    mte(ws, ['guard', '--claude-hook'], { ORCA_AGENT_SESSION_ID: id }, JSON.stringify({ tool_name: 'AskUserQuestion', tool_input: {}, cwd: ws }))
+
+  it('denies the planner outside phase 3 with the phase in the message', () => {
+    const ws = repo()
+    writePlanner(ws, { sessionId: 'p' })
+    writePhase(ws, 2, 'plan')
+    const res = ask(ws, 'p')
+    assert.equal(res.status, 0)
+    const out = JSON.parse(res.stdout).hookSpecificOutput
+    assert.equal(out.permissionDecision, 'deny')
+    assert.equal(
+      out.permissionDecisionReason,
+      'AskUserQuestion is only for phase 3 (grill me); you are in phase 2. If you are opening grill me, call set_phase(3) first.'
+    )
+  })
+
+  it('allows phase 3, no phase file, and a caller that is not the planner', () => {
+    const ws = repo()
+    writePlanner(ws, { sessionId: 'p' })
+    assert.equal(ask(ws, 'p').stdout.trim(), '')
+    writePhase(ws, 3, 'grill')
+    assert.equal(ask(ws, 'p').stdout.trim(), '')
+    writePhase(ws, 2, 'plan')
+    assert.equal(ask(ws, 'other').stdout.trim(), '')
+  })
+
+  it('allows when no planner is claimed', () => {
+    const ws = repo()
+    writePhase(ws, 2, 'plan')
+    assert.equal(ask(ws, 'p').stdout.trim(), '')
+  })
+
+  it('fails open on a corrupt phase file and logs it', () => {
+    const ws = repo()
+    writePlanner(ws, { sessionId: 'p' })
+    writeFileSync(join(ws, '.git', 'mte', 'phase.json'), '{nope')
+    const res = ask(ws, 'p')
+    assert.equal(res.status, 0)
+    assert.equal(res.stdout.trim(), '')
+    assert.match(readFileSync(join(ws, '.mte', 'guard.log'), 'utf8'), /guard failed open/)
   })
 })

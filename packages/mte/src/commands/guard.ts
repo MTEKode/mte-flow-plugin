@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { evaluateCommand, GIT_HOOK_BYPASS } from '../wiring/guard-logic.ts'
 import { findGitHookBypass } from '../wiring/shell-parse.ts'
-import { logGuard } from '../wiring/state.ts'
+import { identityFromEnv, logGuard, readPhase, readPlanner, sameCaller } from '../wiring/state.ts'
 import { resolveIdentity, resolveWorkspaceRoot, usageError } from './flags.ts'
 import type { Command, Flags } from './flags.ts'
 
@@ -42,6 +42,18 @@ export const guardCommand: Command = ({ flags, cwd }) => {
       const payload: { tool_name?: unknown; tool_input?: { command?: unknown }; cwd?: unknown } = JSON.parse(
         readFileSync(0, 'utf8')
       )
+      if (payload.tool_name === 'AskUserQuestion') {
+        const root = resolveWorkspaceRoot(flags, typeof payload.cwd === 'string' ? payload.cwd : cwd)
+        if (typeof root !== 'string') {
+          return 0
+        }
+        logRoot = root
+        const claim = readPlanner(root)
+        const phase = claim !== null && sameCaller(claim, identityFromEnv(process.env)) ? readPhase(root) : null
+        return phase !== null && phase.phase !== 3
+          ? deny(hook, `AskUserQuestion is only for phase 3 (grill me); you are in phase ${phase.phase}. If you are opening grill me, call set_phase(3) first.`)
+          : 0
+      }
       if (payload.tool_name !== undefined && payload.tool_name !== 'Bash') {
         return 0
       }

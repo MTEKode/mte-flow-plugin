@@ -146,31 +146,44 @@ function installUserSkill(home: string, dir: string): boolean {
   return true
 }
 
+const HOOK_ASSETS: [string, string[]][] = [
+  ['PreToolUse', ['claude-hook.json', 'claude-ask-hook.json']],
+  ['Stop', ['claude-stop-hook.json']]
+]
+
+/** Adds `entry` unless the list already holds one with the same matcher and first-hook command (user entries stay). */
+function ensureHook(list: unknown[], entry: { matcher?: string; hooks: { command: string }[] }): void {
+  const command = entry.hooks[0]?.command
+  const present = list.some((item) => {
+    if (!isRecord(item)) {
+      return false
+    }
+    const first = Array.isArray(item.hooks) && isRecord(item.hooks[0]) ? item.hooks[0].command : undefined
+    return item.matcher === entry.matcher && first === command
+  })
+  if (!present) {
+    list.push(entry)
+  }
+}
+
 function installClaude(ws: string): void {
   // opencode support retired: drop stale generated copies from `.agents/skills`, never write there.
   removeGeneratedSkill(ws, '.agents/skills', 'mte')
   removeGeneratedSkill(ws, '.agents/skills', SKILL_DIR)
   installSkill(ws, '.claude/skills')
   const settingsPath = join(ws, '.claude', 'settings.json')
-  const hook: unknown = JSON.parse(asset('adapters/claude-hook.json'))
   mergeJson(settingsPath, (doc) => {
     const hooks = child(doc, 'hooks', settingsPath)
-    const list = hooks.PreToolUse ?? []
-    if (!Array.isArray(list)) {
-      throw new Error(`${settingsPath}: hooks.PreToolUse must be an array`)
+    for (const [event, files] of HOOK_ASSETS) {
+      const list = hooks[event] ?? []
+      if (!Array.isArray(list)) {
+        throw new Error(`${settingsPath}: hooks.${event} must be an array`)
+      }
+      for (const file of files) {
+        ensureHook(list, JSON.parse(asset(`adapters/${file}`)))
+      }
+      hooks[event] = list
     }
-    if (!JSON.stringify(list).includes('mte guard --claude-hook')) {
-      list.push(hook)
-    }
-    hooks.PreToolUse = list
-    const stop = hooks.Stop ?? []
-    if (!Array.isArray(stop)) {
-      throw new Error(`${settingsPath}: hooks.Stop must be an array`)
-    }
-    if (!JSON.stringify(stop).includes('mte phase --claude-hook')) {
-      stop.push(JSON.parse(asset('adapters/claude-stop-hook.json')))
-    }
-    hooks.Stop = stop
   })
   mergeJson(join(ws, '.mcp.json'), (doc) => {
     const servers = child(doc, 'mcpServers', '.mcp.json')
