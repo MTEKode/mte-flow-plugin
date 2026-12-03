@@ -1,5 +1,5 @@
 // Ported from spookfish:src/shared/mte/memory-database.ts @ 4c059137f8e
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
+import { appendFileSync, existsSync, linkSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import { gitCommonDir } from '../wiring/state.ts'
 import { openSqliteConnection } from './sqlite-connection.ts'
@@ -158,21 +158,38 @@ export function ensureLocalExclude(commonDir: string): void {
 }
 
 /**
- * Copies a whole DB (tables, FTS, tasks) with `VACUUM INTO`, which reads through the WAL. Does nothing and returns
- * false when the target already exists, so the copy happens once and later writes are never overwritten.
+ * Copies a whole DB (tables, FTS, tasks) with `VACUUM INTO`, which reads through the WAL. The copy is built in a
+ * private temp file and published with `linkSync`, which fails on an existing target: concurrent openers and crashes
+ * can never expose a partial file, and rows the winner already wrote are never overwritten. Returns true only when
+ * this call published the copy.
  */
 export function copyRepoMemory(from: string, to: string): boolean {
   if (existsSync(to)) {
     return false
   }
   mkdirSync(dirname(to), { recursive: true })
-  const db = openSqliteConnection(from)
+  const tmp = `${to}.${process.pid}.tmp`
+  // A stale temp from a crashed process with the same pid would make VACUUM INTO fail on a non-empty output.
+  rmSync(tmp, { force: true })
   try {
-    db.prepare('VACUUM INTO ?').run(to)
+    const db = openSqliteConnection(from)
+    try {
+      db.prepare('VACUUM INTO ?').run(tmp)
+    } finally {
+      db.close()
+    }
+    try {
+      linkSync(tmp, to)
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
+        return false
+      }
+      throw error
+    }
+    return true
   } finally {
-    db.close()
+    rmSync(tmp, { force: true })
   }
-  return true
 }
 
 /** Idempotently applies pragmas + schema (tables + FTS + triggers) to an open DB. */

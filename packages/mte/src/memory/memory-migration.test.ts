@@ -1,10 +1,11 @@
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, it } from 'node:test'
 import { expect } from '../test-support/expect.ts'
 import {
+  copyRepoMemory,
   ensureLocalExclude,
   legacyMemoryDbPath,
   memoryDbPath,
@@ -128,6 +129,52 @@ describe('repo-wide memory db', () => {
     expect(lines.filter((line) => line === '.local/mte/')).toHaveLength(1)
     const status = spawnSync('git', ['status', '--porcelain'], { cwd: main, encoding: 'utf8' })
     expect(status.stdout).toBe('')
+  })
+})
+
+describe('copyRepoMemory races', () => {
+  it('keeps a pre-existing non-empty target and merges nothing from the old DB', () => {
+    const { main } = makeRepo('race')
+    const old = openMemoryStore(repoMemoryDbPath(main))
+    old.save_note('lesson', 'topic', 'old only')
+    old.close()
+    const winner = openMemoryStore(memoryDbPath(main))
+    winner.save_note('lesson', 'topic', 'winner row')
+    winner.close()
+    const store = openWorkspaceMemoryStore(main)
+    expect(store.search_notes('winner')).toHaveLength(1)
+    expect(store.search_notes('old')).toHaveLength(0)
+    store.close()
+  })
+
+  it('returns false for an existing target, leaves it byte-identical and leaves no .tmp behind', () => {
+    const dir = join(root, 'copy-race')
+    mkdirSync(dir)
+    const from = join(dir, 'from.db')
+    const to = join(dir, 'to.db')
+    openMemoryStore(from).close()
+    expect(copyRepoMemory(from, to)).toBe(true)
+    expect(readdirSync(dir).filter((f) => f.endsWith('.tmp'))).toEqual([])
+    const before = readFileSync(to)
+    expect(copyRepoMemory(from, to)).toBe(false)
+    expect(readFileSync(to).equals(before)).toBe(true)
+    expect(readdirSync(dir).filter((f) => f.endsWith('.tmp'))).toEqual([])
+  })
+
+  it('is not broken by a stale temp file of the same name', () => {
+    const dir = join(root, 'copy-stale')
+    mkdirSync(dir)
+    const from = join(dir, 'from.db')
+    const to = join(dir, 'to.db')
+    const src = openMemoryStore(from)
+    src.save_note('lesson', 'topic', 'kept')
+    src.close()
+    writeFileSync(`${to}.${process.pid}.tmp`, 'garbage from a crashed copy')
+    expect(copyRepoMemory(from, to)).toBe(true)
+    const copy = openMemoryStore(to)
+    expect(copy.search_notes('kept')).toHaveLength(1)
+    copy.close()
+    expect(readdirSync(dir).filter((f) => f.endsWith('.tmp'))).toEqual([])
   })
 })
 
