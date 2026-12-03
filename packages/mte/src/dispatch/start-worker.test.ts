@@ -145,21 +145,68 @@ describe('startWorker', () => {
     }
     const bad = fake({ 'worker-list': () => noWorkers, 'worker-start': () => ({ status: 0, stdout: 'not json\n', stderr: '' }) })
     expect(startWorker(ws, ws, {}, bad.run, { taskId: 'T-1', role: 'aux' })).toEqual({
-      ok: false, code: 1, error: 'mte dispatch: could not read the dispatch id from orca: not json'
+      ok: false, code: 1, error: 'mte dispatch: could not read the dispatch id from orca: not json', warnings: []
     })
   })
 
   it('a failed worktree create returns its status and stderr and skips worker-start', () => {
     const ws = repo('wt-fail')
     const orca = fake({ 'worker-list': () => noWorkers, 'worktree create': () => ({ status: 4, stdout: '', stderr: 'boom\n' }) })
-    expect(startWorker(ws, ws, {}, orca.run, { taskId: 'T-1', role: 'coder' })).toEqual({ ok: false, code: 4, error: 'boom' })
+    expect(startWorker(ws, ws, {}, orca.run, { taskId: 'T-1', role: 'coder' })).toEqual({ ok: false, code: 4, error: 'boom', warnings: [] })
     expect(orca.calls.some((c) => c[1] === 'worker-start')).toBe(false)
   })
 
   it('returns orca\'s status when worker-start fails', () => {
     const ws = repo('start-fail')
     const orca = fake({ 'worker-list': () => noWorkers, 'worker-start': () => ({ status: 7, stdout: '', stderr: 'nope\n' }) })
-    expect(startWorker(ws, ws, {}, orca.run, { taskId: 'T-1', role: 'explorer' })).toEqual({ ok: false, code: 7, error: 'nope' })
+    expect(startWorker(ws, ws, {}, orca.run, { taskId: 'T-1', role: 'explorer' })).toEqual({ ok: false, code: 7, error: 'nope', warnings: [] })
+  })
+})
+
+describe('startWorker partial failure', () => {
+  function withChild(name: string) {
+    const ws = repo(name)
+    const child = join(root, `${name}-child`)
+    git(ws, 'worktree', 'add', '-q', child)
+    // a tracked .mcp.json in the child makes the install emit a skip warning before the failure
+    writeFileSync(join(child, '.mcp.json'), JSON.stringify({ mcpServers: { other: { command: 'x' } } }))
+    git(child, 'add', '.mcp.json')
+    git(child, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'track')
+    return { ws, child }
+  }
+  const suffix = (child: string) => `(worktree ${child} was created and left in place; retry with --worktree path:${child})`
+
+  it('worker-start failing after a created worktree reports the path and keeps earlier warnings', () => {
+    const { ws, child } = withChild('pf-start')
+    const orca = fake({
+      'worker-list': () => noWorkers,
+      'worktree create': () => ok({ worktree: { path: child } }),
+      'worker-start': () => ({ status: 1, stdout: '', stderr: 'nope\n' })
+    })
+    const res = startWorker(ws, ws, {}, orca.run, { taskId: 'T-1', role: 'coder' })
+    expect(res).toMatchObject({ ok: false, code: 1, worktree: child })
+    expect(res.ok === false && res.error).toBe(`nope ${suffix(child)}`)
+    expect(res.ok === false && res.warnings.join('\n')).toContain('skipped tracked .mcp.json')
+    expect(existsSync(child)).toBe(true)
+  })
+
+  it('an unreadable dispatch id after a created worktree mentions the path too', () => {
+    const { ws, child } = withChild('pf-id')
+    const orca = fake({
+      'worker-list': () => noWorkers,
+      'worktree create': () => ok({ worktree: { path: child } }),
+      'worker-start': () => ({ status: 0, stdout: 'junk', stderr: '' })
+    })
+    const res = startWorker(ws, ws, {}, orca.run, { taskId: 'T-1', role: 'coder' })
+    expect(res.ok === false && res.error).toBe(`mte dispatch: could not read the dispatch id from orca: junk ${suffix(child)}`)
+    expect(res).toMatchObject({ worktree: child })
+  })
+
+  it('a qa failure creates no worktree, so no suffix and no worktree field', () => {
+    const ws = repo('pf-qa')
+    const orca = fake({ 'worker-list': () => noWorkers, 'worker-start': () => ({ status: 5, stdout: '', stderr: 'bad\n' }) })
+    const res = startWorker(ws, ws, {}, orca.run, { taskId: 'T-1', role: 'qa' })
+    expect(res).toEqual({ ok: false, code: 5, error: 'bad', warnings: [] })
   })
 })
 

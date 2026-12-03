@@ -22,7 +22,7 @@ export type StartWorkerInput = {
 }
 export type StartWorkerResult =
   | { ok: true; dispatchId: string; worktree: string; warnings: string[] }
-  | { ok: false; code: number; error: string }
+  | { ok: false; code: number; error: string; worktree?: string; warnings: string[] }
 
 /** Concurrent workers per Run; the next dispatch waits. Override with MTE_MAX_WORKERS (must be a positive integer). */
 export const DEFAULT_MAX_WORKERS = 3
@@ -93,25 +93,30 @@ export function startWorker(ws: string, cwd: string, env: NodeJS.ProcessEnv, orc
   const warnings: string[] = []
   const { taskId, role } = input
   const extra = input.extra ?? []
+  let created: string | undefined
+  // a worktree created in this call is never deleted: say where it is so a retry can reuse it
+  const fail = (code: number, error: string): StartWorkerResult => ({
+    ok: false,
+    code,
+    error: created === undefined ? error : `${error} (worktree ${created} was created and left in place; retry with --worktree path:${created})`,
+    ...(created === undefined ? {} : { worktree: created }),
+    warnings
+  })
   try {
     const verdict = gatePlanner('worker-start', identityFromEnv(env), ws)
     if (!verdict.allow) {
-      return { ok: false, code: 2, error: verdict.reason }
+      return fail(2, verdict.reason)
     }
   } catch {
     // fail open like the guard
   }
   const max = parseMax(env.MTE_MAX_WORKERS)
   if (typeof max === 'string') {
-    return { ok: false, code: 1, error: max }
+    return fail(1, max)
   }
   const active = activeWorkers(orca, cwd, ws)
   if (active !== null && active >= max) {
-    return {
-      ok: false,
-      code: 3,
-      error: `mte dispatch: ${active} workers already running (limit ${max}); wait for one to finish (orca orchestration inbox) and dispatch again`
-    }
+    return fail(3, `mte dispatch: ${active} workers already running (limit ${max}); wait for one to finish (orca orchestration inbox) and dispatch again`)
   }
 
   const pRole = pinRoleFor(role)
@@ -142,22 +147,22 @@ export function startWorker(ws: string, cwd: string, env: NodeJS.ProcessEnv, orc
   let worktreeFlag: string[] = input.worktree === undefined ? [] : ['--worktree', input.worktree]
   let worktree = input.worktree?.replace(/^path:/, '') ?? getFlag(extra, 'worktree') ?? ws
   if (role === 'coder' && input.worktree === undefined && !hasFlag(extra, 'worktree')) {
-    const created = orca(['worktree', 'create', '--name', input.name ?? `task-${taskId}`, '--parent-worktree', 'current', '--json'], cwd)
-    const info = orcaJson(created)
+    const made = orca(['worktree', 'create', '--name', input.name ?? `task-${taskId}`, '--parent-worktree', 'current', '--json'], cwd)
+    const info = orcaJson(made)
     const path = isRecord(info?.worktree) ? str(info.worktree.path) : undefined
-    if (created.status !== 0 || path === undefined) {
-      return {
-        ok: false,
-        code: created.status || 1,
-        error: created.stderr.trim() || `mte dispatch: could not read the worktree path from orca: ${created.stdout.trim().slice(0, 300)}`
-      }
+    if (made.status !== 0 || path === undefined) {
+      return fail(
+        made.status || 1,
+        made.stderr.trim() || `mte dispatch: could not read the worktree path from orca: ${made.stdout.trim().slice(0, 300)}`
+      )
     }
+    created = path
     try {
       for (const line of installWorkspace(path, { worker: true, plannerWorktree: ws })) {
         warnings.push(line)
       }
     } catch (error) {
-      return { ok: false, code: 1, error: `mte dispatch: installing MTE in ${path} failed: ${errorMessage(error)}` }
+      return fail(1, `mte dispatch: installing MTE in ${path} failed: ${errorMessage(error)}`)
     }
     worktreeFlag = ['--worktree', `path:${path}`]
     worktree = path
@@ -165,11 +170,11 @@ export function startWorker(ws: string, cwd: string, env: NodeJS.ProcessEnv, orc
 
   const started = orca(['orchestration', 'worker-start', '--task', taskId, ...worktreeFlag, ...pinned, ...inputFlags, ...extra, '--json'], cwd)
   if (started.status !== 0) {
-    return { ok: false, code: started.status, error: started.stderr.trim() || started.stdout.trim() || 'mte dispatch: orca worker-start failed' }
+    return fail(started.status, started.stderr.trim() || started.stdout.trim() || 'mte dispatch: orca worker-start failed')
   }
   const dispatchId = dispatchIdOf(orcaJson(started))
   if (dispatchId === undefined) {
-    return { ok: false, code: 1, error: `mte dispatch: could not read the dispatch id from orca: ${started.stdout.trim().slice(0, 300)}` }
+    return fail(1, `mte dispatch: could not read the dispatch id from orca: ${started.stdout.trim().slice(0, 300)}`)
   }
 
   let shown: ReturnType<typeof readWorkerShow> = null
@@ -193,7 +198,7 @@ export function startWorker(ws: string, cwd: string, env: NodeJS.ProcessEnv, orc
   try {
     writeDispatch(ws, record)
   } catch (error) {
-    return { ok: false, code: 1, error: `mte dispatch: worker ${dispatchId} started but its record could not be written: ${errorMessage(error)}` }
+    return fail(1, `mte dispatch: worker ${dispatchId} started but its record could not be written: ${errorMessage(error)}`)
   }
   return { ok: true, dispatchId, worktree, warnings }
 }

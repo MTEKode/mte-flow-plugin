@@ -36,12 +36,12 @@ export const dispatchCommand: Command = ({ flags, cwd, rest = [] }) => {
     return usageError(root.error)
   }
   const res = startWorker(root, cwd, process.env, printingRunner, { taskId: task, role: role as Exclude<Role, 'planner'>, extra: rest })
+  for (const warning of res.warnings) {
+    process.stderr.write(`${warning}\n`)
+  }
   if (!res.ok) {
     process.stderr.write(`${res.error}\n`)
     return res.code
-  }
-  for (const warning of res.warnings) {
-    process.stderr.write(`${warning}\n`)
   }
   console.log(`dispatch ${res.dispatchId} (${role}) in ${res.worktree}`)
   return 0
