@@ -413,3 +413,44 @@ Playbook, phase 1: «Si eres Claude, lanza los Exploradores como subagentes `mte
 - [ ] **Step 1:** Set every version site to `0.9.0`; `grep -rn "0\.8\.16" --include='*.json' --include='*.mjs' --include='*.md' . | grep -v release-notes-0.8` returns nothing.
 - [ ] **Step 2:** Write the README sections and the release notes (what changed, the `.local/mte` move and that the old DB is left in place, the new dependency, the Claude-only parts).
 - [ ] **Step 3:** `node --test "test/**/*.test.mjs"` and `cd packages/mte && npm test` pass. Commit.
+
+---
+
+## Part 7 — Models from the run's host (added 2026-12-03, user-reported)
+
+### Task 18: List `~/.mte/models.json` of the machine where the run happens
+
+**Problem:** with the panel on one machine and the run on another (SSH target or paired server), `listModels`
+(`worker/lib.mjs`) returns only `MODEL_SEEDS`, because the plugin worker cannot read the other machine's
+`~/.mte/models.json`. The person's gateway models (e.g. `alibaba-coder-plan/qwen3.7-plus`) never show.
+
+**Files:**
+- Create: `packages/mte/src/commands/models.ts`, `packages/mte/src/commands/models.test.ts`
+- Modify: `packages/mte/src/cli.ts` (register `models`, HELP), `worker/lib.mjs`, `test/lib.test.mjs`, `README.md` (the "Agents and models from where the run happens" bullet)
+
+**Interfaces:**
+
+`mte models` prints one line per extra model id of `~/.mte/models.json`, as `MTE_MODEL <agent> <id>`, for every
+agent key in the file; ids must be non-empty strings without whitespace, agent keys must match `/^[a-z0-9_-]+$/`,
+anything else is skipped. Missing or invalid file prints nothing. Always exits 0. One id per line because the
+plugin reads terminal rows, where a long JSON line would wrap.
+
+`worker/lib.mjs`:
+
+```js
+export const parseRemoteModels = (tail, agent) => string[]   // ids from `MTE_MODEL <agent> <id>` rows, in order, deduplicated
+```
+
+`listModels(deps, { agent, target })` for another machine: when the target carries a worktree selector a terminal
+can open in, run `mte models && echo MTE_SETUP_"OK" || echo MTE_SETUP_"FAILED"` through `runInTerminal` and append
+`parseRemoteModels(tail, agent)` after the seeds. Cache the terminal tail in plugin storage under
+`models:remote:<host key>` for `MODELS_TTL_MS`, so one terminal serves every agent and every panel reload for ten
+minutes. `runInTerminal` gains options `{ title = 'MTE setup', closeOnFailure = false, limit = 60 }`; this call uses
+`title: 'MTE models'`, `closeOnFailure: true`, `limit: 200`, `timeoutMs: 30_000`. On failure, timeout, or a target
+no terminal can open in: seeds only, and `error` reads
+`models on <host> are not listed (needs mte >= 0.9.0 there); type a model id`. The local-machine path is unchanged.
+
+- [ ] **Step 1: Failing tests** — `models.test.ts`: a file with `{ "claude": ["a/b", "bad id", 3], "antigravity": ["x"], "Bad Key": ["y"] }` under a temp `HOME` prints exactly `MTE_MODEL claude a/b` and `MTE_MODEL antigravity x`; a missing file and an invalid-JSON file print nothing and exit 0. `test/lib.test.mjs`: `parseRemoteModels` ignores other agents, blank rows, the marker row and duplicates; `listModels` for a remote target returns seeds + remote ids and runs one terminal for two agents within the TTL; a FAILED marker returns seeds, the hint text above, and closes the terminal; a remote target with no worktree selector opens no terminal.
+- [ ] **Step 2:** Run `cd packages/mte && npm test` and `node --test "test/**/*.test.mjs"` from the repo root; expect the new tests to fail.
+- [ ] **Step 3:** Implement.
+- [ ] **Step 4:** Both suites pass. Commit.
