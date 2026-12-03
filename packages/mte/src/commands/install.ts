@@ -1,8 +1,11 @@
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, rmdirSync, writeFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, rmdirSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { errorMessage } from '../error-message.ts'
+import { gitCommonDir } from '../wiring/state.ts'
+import { writeWorkerMarker } from '../wiring/dispatch-record.ts'
 import { resolveWorkspaceRoot, usageError } from './flags.ts'
 import type { Command } from './flags.ts'
 
@@ -83,10 +86,14 @@ function child(parent: Json, key: string, path: string): Json {
   return existing
 }
 
-function mergeJson(path: string, edit: (doc: Json) => void): void {
+/** `veto` sees the merged text and may refuse the write by returning true (the file is left untouched). */
+function mergeJson(path: string, edit: (doc: Json) => void, veto?: (next: string) => boolean): void {
   const doc = readJsonObject(path)
   edit(doc)
-  writeIfChanged(path, `${JSON.stringify(doc, null, 2)}\n`)
+  const next = `${JSON.stringify(doc, null, 2)}\n`
+  if (veto?.(next) !== true) {
+    writeIfChanged(path, next)
+  }
 }
 
 const SKILL_DIR = 'mte-flow'
@@ -167,12 +174,33 @@ function ensureHook(list: unknown[], entry: { matcher?: string; hooks: { command
   }
 }
 
-function installClaude(ws: string): void {
+type InstallOptions = { worker?: boolean; plannerWorktree?: string }
+
+const isTracked = (ws: string, rel: string): boolean => spawnSync('git', ['ls-files', '--error-unmatch', rel], { cwd: ws, stdio: 'ignore' }).status === 0
+
+/**
+ * A worker install must never dirty a child worktree's tracked files: when the file is tracked and the merge would
+ * change it, skip it and say so. Returns the veto for `mergeJson`.
+ */
+function trackedVeto(ws: string, rel: string, lines: string[]): (next: string) => boolean {
+  return (next) => {
+    const path = join(ws, rel)
+    const changes = !existsSync(path) || readFileSync(path, 'utf8') !== next
+    if (changes && isTracked(ws, rel)) {
+      lines.push(`mte install: skipped tracked ${rel} (would modify it)`)
+      return true
+    }
+    return false
+  }
+}
+
+function installClaude(ws: string, lines: string[], worker: boolean): void {
   // opencode support retired: drop stale generated copies from `.agents/skills`, never write there.
   removeGeneratedSkill(ws, '.agents/skills', 'mte')
   removeGeneratedSkill(ws, '.agents/skills', SKILL_DIR)
   installSkill(ws, '.claude/skills')
   const settingsPath = join(ws, '.claude', 'settings.json')
+  const veto = (rel: string) => (worker ? trackedVeto(ws, rel, lines) : undefined)
   mergeJson(settingsPath, (doc) => {
     const hooks = child(doc, 'hooks', settingsPath)
     for (const [event, files] of HOOK_ASSETS) {
@@ -185,14 +213,61 @@ function installClaude(ws: string): void {
       }
       hooks[event] = list
     }
-  })
+  }, veto('.claude/settings.json'))
   mergeJson(join(ws, '.mcp.json'), (doc) => {
     const servers = child(doc, 'mcpServers', '.mcp.json')
     servers.mte = mcpEntry()
     if (isGeneratedMemoryEntry(servers['mte-memory'])) {
       delete servers['mte-memory']
     }
-  })
+  }, veto('.mcp.json'))
+  if (worker) {
+    // a worker's project MCP server needs approval; pre-approve `mte` locally so the prompt never blocks it
+    const localPath = join(ws, '.claude', 'settings.local.json')
+    mergeJson(localPath, (doc) => {
+      const enabled = doc.enabledMcpjsonServers ?? []
+      if (!Array.isArray(enabled)) {
+        throw new Error(`${localPath}: enabledMcpjsonServers must be an array`)
+      }
+      doc.enabledMcpjsonServers = enabled.includes('mte') ? enabled : [...enabled, 'mte']
+    }, veto('.claude/settings.local.json'))
+  }
+}
+
+const WORKER_EXCLUDES = ['.mcp.json', '.claude/settings.json', '.claude/settings.local.json', '.claude/skills/mte-flow/', '.claude/agents/mte-explorer.md', '.mte/']
+
+/** Appends each line to `<git-common-dir>/info/exclude` once, creating `info/` when needed (never touches `.gitignore`). */
+function addExcludes(ws: string, entries: readonly string[]): void {
+  const common = gitCommonDir(ws)
+  if (common === null) {
+    return
+  }
+  const path = join(common, 'info', 'exclude')
+  const text = existsSync(path) ? readFileSync(path, 'utf8') : ''
+  const present = new Set(text.split('\n').map((line) => line.trim()))
+  const missing = entries.filter((line) => !present.has(line))
+  if (missing.length > 0) {
+    mkdirSync(dirname(path), { recursive: true })
+    appendFileSync(path, `${text === '' || text.endsWith('\n') ? '' : '\n'}${missing.join('\n')}\n`)
+  }
+}
+
+/**
+ * Installs MTE into `ws` in-process. A worker install (a coder's child worktree) leaves tracked files alone,
+ * marks the worktree as a worker's and hides generated files through `info/exclude`, not `.gitignore`.
+ * Returns the lines to print (skip notices).
+ */
+export function installWorkspace(ws: string, opts: InstallOptions = {}): string[] {
+  const lines: string[] = []
+  const worker = opts.worker === true
+  installClaude(ws, lines, worker)
+  if (worker) {
+    writeWorkerMarker(ws, opts.plannerWorktree ?? ws)
+    addExcludes(ws, WORKER_EXCLUDES)
+  } else {
+    installGitignore(ws)
+  }
+  return lines
 }
 
 function installGitignore(ws: string): void {
@@ -228,9 +303,19 @@ export const installCommand: Command = ({ flags, cwd }) => {
   if (typeof root !== 'string') {
     return usageError(root.error)
   }
+  const worker = flags.get('worker') === true
+  const planner = flags.get('planner-worktree')
+  if (planner !== undefined && (typeof planner !== 'string' || planner === '' || !worker)) {
+    return usageError('mte install: --planner-worktree <path> needs a path and --worker')
+  }
   try {
-    installClaude(root)
-    installGitignore(root)
+    const lines = installWorkspace(root, {
+      worker,
+      ...(typeof planner === 'string' ? { plannerWorktree: resolve(cwd, planner) } : {})
+    })
+    for (const line of lines) {
+      console.log(line)
+    }
   } catch (error) {
     return usageError(`mte install: ${errorMessage(error)}`)
   }

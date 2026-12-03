@@ -38,7 +38,7 @@ export const COMMANDS: Record<string, Command> = {
 }
 
 /** Flags that never take a value, so `--json config` does not swallow the next token. */
-export const BOOLEAN_FLAGS: Set<string> = new Set(['json', 'failed', 'detect', 'help', 'version', 'force', 'claude-hook', 'user'])
+export const BOOLEAN_FLAGS: Set<string> = new Set(['json', 'failed', 'detect', 'help', 'version', 'force', 'claude-hook', 'user', 'worker'])
 
 const HELP = `mte - MTE Flow engine
 
@@ -48,13 +48,14 @@ Usage:
   mte deploy-check config [--json]                                        show deploy-check config (never the password)
   mte deploy-check validated --summary <text> [--failed]                  report on the linked Linear issue
   mte guard --command <cmd> [--session-id <id>] [--terminal-handle <h>] [--claude-hook]   planner gate + worker pin (exit 2 = deny)
-  mte dispatch --task <id> [--role qa] [-- <extra worker-start args>]     worker-start with the role's worker pin applied
+  mte dispatch --task <id> [--role explorer|coder|validator|qa|aux] [-- <extra worker-start args>]   start a worker with its role's pin
   mte pin set --agent <a> --model <m> [--effort <e>] [--role coder|qa] | mte pin get --json [--role qa]
   mte planner claim [--force] [--session-id <id>] [--terminal-handle <h>] | mte planner show --json
   mte planner release [--workspace <path>]                                drop the planner claim (next claim needs no --force)
   mte phase show [--json] [--workspace <path>] | mte phase --claude-hook   the run's current phase (recorded by the Claude Stop hook)
   mte status [--json] [--workspace <path>]                                planner claim, worker pins, run phase and run id (always exit 0)
   mte install [--workspace <path>]                                        wire skill, Claude hook and memory MCP
+  mte install --worker --planner-worktree <path> [--workspace <path>]     install into a coder's child worktree (no tracked files touched)
   mte install --user                                                      install the mte-flow skill in ~/.claude/skills
   mte --version | mte help
 `

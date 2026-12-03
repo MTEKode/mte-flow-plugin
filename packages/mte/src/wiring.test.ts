@@ -21,7 +21,7 @@ before(() => {
   writeFileSync(join(bin, 'mte'), `#!/bin/sh\nexec "${process.execPath}" "${CLI}" "$@"\n`)
   chmodSync(join(bin, 'mte'), 0o755)
   // Fake orca: prints its args, so dispatch never touches a real orchestration.
-  writeFileSync(join(bin, 'fake-orca'), '#!/bin/sh\necho "ORCA $@"\nexit "${FAKE_ORCA_EXIT:-0}"\n')
+  writeFileSync(join(bin, 'fake-orca'), fakeOrca(''))
   chmodSync(join(bin, 'fake-orca'), 0o755)
   process.env.PATH = `${bin}:${process.env.PATH}`
 })
@@ -44,6 +44,27 @@ function env(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
 function mte(cwd: string, args: string[], extra: Record<string, string> = {}, input?: string) {
   return spawnSync('mte', args, { cwd, encoding: 'utf8', env: env(extra), input })
 }
+
+/**
+ * Fake orca: logs its args to stderr as `ORCA <args>` (worker-start's stderr reaches the dispatch's stderr), and answers
+ * the receipts dispatch needs. `listBody` replaces the `worker-list` reply; FAKE_ORCA_EXIT makes every other call fail.
+ */
+function fakeOrca(listBody: string, prefix = 'ORCA'): string {
+  return `#!/bin/sh
+if [ "$2" = worker-list ]; then ${listBody || 'echo \'{"ok":true,"result":{"workers":[]}}\''}; exit 0; fi
+echo "${prefix} $@" >&2
+if [ "\${FAKE_ORCA_EXIT:-0}" != 0 ]; then exit "$FAKE_ORCA_EXIT"; fi
+case "$1 $2" in
+  "worktree create") mkdir -p "$PWD/child-wt"; echo '{"ok":true,"result":{"worktree":{"path":"'"$PWD"'/child-wt"}}}';;
+  "orchestration worker-start") echo '{"ok":true,"result":{"dispatch":{"id":"ctx_t"}}}';;
+  *) exit 1;;
+esac
+`
+}
+
+/** The worker-start line a dispatch logged, with the created worktree path and the --json suffix normalised. */
+const startLine = (stderr: string): string =>
+  (stderr.split('\n').find((l) => l.includes('orchestration worker-start')) ?? '').replace(/path:\S+/, 'path:WT').replace(/ --json$/, '')
 
 const WORKER_START = 'orca orchestration worker-start --task T-1'
 
@@ -238,10 +259,10 @@ describe('review fixes', () => {
     writePlanner(ws, { sessionId: 'p' })
     const res = mte(ws, ['dispatch', '--task', 'T-1'], orca)
     assert.equal(res.status, 2)
-    assert.doesNotMatch(res.stdout, /ORCA/)
+    assert.doesNotMatch(res.stderr, /ORCA/)
     // unclaimed + no identity stays allowed
     const free = repo()
-    assert.match(mte(free, ['dispatch', '--task', 'T-1'], orca).stdout, /ORCA orchestration worker-start/)
+    assert.match(mte(free, ['dispatch', '--task', 'T-1'], orca).stderr, /ORCA orchestration worker-start/)
   })
 
   it('install no longer adds the memory DB to .gitignore', () => {
@@ -418,11 +439,12 @@ describe('pin, planner and dispatch cli', () => {
     mte(ws, ['pin', 'set', '--agent', 'claude', '--model', 'sonnet', '--effort', 'high'])
     mte(ws, ['planner', 'claim', '--session-id', 'p'])
     const plain = mte(ws, ['dispatch', '--task', 'T-1'], orca)
-    assert.equal(plain.stdout.trim(), 'ORCA orchestration worker-start --task T-1 --worktree new-child --agent claude --model sonnet --effort high')
+    assert.equal(startLine(plain.stderr), 'ORCA orchestration worker-start --task T-1 --worktree path:WT --agent claude --model sonnet --effort high')
+    assert.match(plain.stdout, /^dispatch ctx_t \(coder\) in .*child-wt$/m)
     const esc = mte(ws, ['dispatch', '--task', 'T-1', '--', '--model', 'opus'], orca)
-    assert.equal(esc.stdout.trim(), 'ORCA orchestration worker-start --task T-1 --worktree new-child --agent claude --effort high --model opus')
+    assert.equal(startLine(esc.stderr), 'ORCA orchestration worker-start --task T-1 --worktree path:WT --agent claude --effort high --model opus')
     assert.equal(mte(ws, ['dispatch', '--task', 'T-1'], { ...orca, ORCA_AGENT_SESSION_ID: 'w' }).status, 2)
-    assert.equal(mte(ws, ['dispatch', '--task', 'T-1', '--', '--worktree', 'current'], orca).stdout.trim(), 'ORCA orchestration worker-start --task T-1 --agent claude --model sonnet --effort high --worktree current')
+    assert.equal(startLine(mte(ws, ['dispatch', '--task', 'T-1', '--', '--worktree', 'current'], orca).stderr), 'ORCA orchestration worker-start --task T-1 --agent claude --model sonnet --effort high --worktree current')
     assert.equal(mte(ws, ['dispatch', '--task', 'T-1'], { ...orca, FAKE_ORCA_EXIT: '7' }).status, 7)
   })
 
@@ -431,14 +453,14 @@ describe('pin, planner and dispatch cli', () => {
     const orca = { ORCA_CLI_COMMAND: join(bin, 'fake-orca'), ORCA_AGENT_SESSION_ID: 'p' }
     mte(ws, ['pin', 'set', '--agent', 'claude', '--model', 'sonnet'])
     mte(ws, ['planner', 'claim', '--session-id', 'p'])
-    assert.equal(mte(ws, ['dispatch', '--task', 'T-1', '--role', 'qa'], orca).stdout.trim(), 'ORCA orchestration worker-start --task T-1 --agent claude --model sonnet')
+    assert.equal(startLine(mte(ws, ['dispatch', '--task', 'T-1', '--role', 'qa'], orca).stderr), 'ORCA orchestration worker-start --task T-1 --agent claude --model sonnet')
     assert.match(mte(ws, ['dispatch', '--task', 'T-1', '--role', 'qa'], orca).stderr, /QA worker runs on the coder's model/)
     mte(ws, ['pin', 'set', '--role', 'qa', '--agent', 'claude', '--model', 'haiku', '--effort', 'low'])
     assert.deepEqual(JSON.parse(mte(ws, ['pin', 'get', '--json', '--role', 'qa']).stdout), { agent: 'claude', model: 'haiku', effort: 'low' })
     assert.deepEqual(JSON.parse(mte(ws, ['pin', 'get', '--json']).stdout), { agent: 'claude', model: 'sonnet' })
-    assert.equal(mte(ws, ['dispatch', '--task', 'T-1', '--role', 'qa'], orca).stdout.trim(), 'ORCA orchestration worker-start --task T-1 --agent claude --model haiku --effort low')
+    assert.equal(startLine(mte(ws, ['dispatch', '--task', 'T-1', '--role', 'qa'], orca).stderr), 'ORCA orchestration worker-start --task T-1 --agent claude --model haiku --effort low')
     assert.doesNotMatch(mte(ws, ['dispatch', '--task', 'T-1', '--role', 'qa'], orca).stderr, /coder's model/)
-    assert.equal(mte(ws, ['dispatch', '--task', 'T-1'], orca).stdout.trim(), 'ORCA orchestration worker-start --task T-1 --worktree new-child --agent claude --model sonnet')
+    assert.equal(startLine(mte(ws, ['dispatch', '--task', 'T-1'], orca).stderr), 'ORCA orchestration worker-start --task T-1 --worktree path:WT --agent claude --model sonnet')
     assert.equal(mte(ws, ['dispatch', '--task', 'T-1', '--role', 'boss'], orca).status, 1)
     const guard = (cmd) => mte(ws, ['guard', '--command', cmd, '--session-id', 'p']).status
     assert.equal(guard('orca orchestration worker-start --task T-1 --agent claude --model haiku --effort low'), 0)
@@ -453,15 +475,15 @@ describe('dispatch concurrency limit', () => {
     mte(ws, ['planner', 'claim', '--session-id', 'p'])
     const fake = join(root, 'busy-orca')
     const workers = JSON.stringify({ ok: true, result: { workers: [{ state: 'running' }, { state: 'running' }, { state: 'queued' }, { state: 'succeeded' }] } })
-    writeFileSync(fake, `#!/bin/sh\nif [ "$2" = worker-list ]; then echo '${workers}'; else echo "ORCA $@"; fi\n`)
+    writeFileSync(fake, fakeOrca(`echo '${workers}'`))
     chmodSync(fake, 0o755)
     const orca = { ORCA_CLI_COMMAND: fake, ORCA_AGENT_SESSION_ID: 'p' }
     const full = mte(ws, ['dispatch', '--task', 'T-1'], orca)
     assert.equal(full.status, 3)
     assert.match(full.stderr, /3 workers already running \(limit 3\)/)
-    assert.doesNotMatch(full.stdout, /worker-start/)
+    assert.doesNotMatch(full.stderr, /ORCA/)
     const raised = mte(ws, ['dispatch', '--task', 'T-1'], { ...orca, MTE_MAX_WORKERS: '4' })
-    assert.equal(raised.stdout.trim(), 'ORCA orchestration worker-start --task T-1 --worktree new-child')
+    assert.equal(startLine(raised.stderr), 'ORCA orchestration worker-start --task T-1 --worktree path:WT')
     const lowered = mte(ws, ['dispatch', '--task', 'T-1'], { ...orca, MTE_MAX_WORKERS: '2' })
     assert.equal(lowered.status, 3) // AC6: a valid MTE_MAX_WORKERS=2 is honored
     assert.equal(mte(ws, ['dispatch', '--task', 'T-1'], { ...orca, MTE_MAX_WORKERS: '' }).status, 3) // empty falls back to the default 3
@@ -475,7 +497,7 @@ describe('dispatch concurrency limit', () => {
       const res = mte(ws, ['dispatch', '--task', 'T-1'], { ...orca, MTE_MAX_WORKERS: value })
       assert.equal(res.status, 1, value)
       assert.match(res.stderr, /MTE_MAX_WORKERS must be a positive integer/, value)
-      assert.doesNotMatch(res.stdout, /ORCA/, value)
+      assert.doesNotMatch(res.stderr, /ORCA/, value)
     }
   })
 
@@ -483,10 +505,10 @@ describe('dispatch concurrency limit', () => {
     const ws = repo()
     mte(ws, ['planner', 'claim', '--session-id', 'p'])
     const junk = join(root, 'junk-orca')
-    writeFileSync(junk, '#!/bin/sh\nif [ "$2" = worker-list ]; then echo "not json at all"; else echo "ORCA $@"; fi\n')
+    writeFileSync(junk, fakeOrca('echo "not json at all"'))
     chmodSync(junk, 0o755)
     const res = mte(ws, ['dispatch', '--task', 'T-1'], { ORCA_CLI_COMMAND: junk, ORCA_AGENT_SESSION_ID: 'p' })
-    assert.match(res.stdout, /ORCA orchestration worker-start --task T-1/) // fail open: the dispatch went through
+    assert.match(res.stderr, /ORCA orchestration worker-start --task T-1/) // fail open: the dispatch went through
     const log = readFileSync(join(ws, '.mte', 'guard.log'), 'utf8')
     assert.equal(log.split('\n').filter((line) => line.includes('worker-list failed open')).length, 1)
   })
@@ -518,12 +540,12 @@ describe('dispatch executable', () => {
     const ws = repo()
     mte(ws, ['planner', 'claim', '--session-id', 'p'])
     const viaVar = mte(ws, ['dispatch', '--task', 'T-9'], { ORCA_CLI_COMMAND: join(bin, 'fake-orca'), ORCA_AGENT_SESSION_ID: 'p' })
-    assert.equal(viaVar.stdout.trim(), 'ORCA orchestration worker-start --task T-9 --worktree new-child')
+    assert.equal(startLine(viaVar.stderr), 'ORCA orchestration worker-start --task T-9 --worktree path:WT')
     const dir = mkdtempSync(join(root, 'path-'))
-    writeFileSync(join(dir, 'orca'), '#!/bin/sh\necho "PATHORCA $@"\n')
+    writeFileSync(join(dir, 'orca'), fakeOrca('', 'PATHORCA'))
     chmodSync(join(dir, 'orca'), 0o755)
     const viaPath = mte(ws, ['dispatch', '--task', 'T-9'], { PATH: `${dir}:${process.env.PATH}`, ORCA_CLI_COMMAND: '', ORCA_AGENT_SESSION_ID: 'p' })
-    assert.equal(viaPath.stdout.trim(), 'PATHORCA orchestration worker-start --task T-9 --worktree new-child')
+    assert.equal(startLine(viaPath.stderr).replace('PATHORCA', 'ORCA'), 'ORCA orchestration worker-start --task T-9 --worktree path:WT')
   })
 })
 

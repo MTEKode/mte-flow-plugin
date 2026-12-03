@@ -2,6 +2,10 @@ import { PIN_ROLES, readPin, writePin } from '../wiring/state.ts'
 import type { PinRole } from '../wiring/state.ts'
 import { resolveWorkspaceRoot, usageError } from './flags.ts'
 import type { Command, Flags } from './flags.ts'
+import type { Role } from '../tools/registry.ts'
+
+/** The pin a worker role runs under: reviewers (`validator`, `qa`) use the qa pin, every other role the coder pin. */
+export const pinRoleFor = (role: Role): PinRole => (role === 'validator' || role === 'qa' ? 'qa' : 'coder')
 
 /** `--role coder|qa` (default coder), or an error message. */
 export function pinRole(flags: Flags): PinRole | { error: string } {
