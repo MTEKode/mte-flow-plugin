@@ -71,15 +71,10 @@ describe('mte status', () => {
     expect(typeof JSON.parse(res.stdout).error).toBe('string')
   })
 
-  it('the exact SKILL.md shell line prints the fallback JSON with an empty PATH', () => {
-    const line = readFileSync(SKILL, 'utf8')
-      .split('\n')
-      .find((l) => l.startsWith('Estado actual: !`'))
-    expect(line === undefined).toBe(false)
-    const command = line!.slice(line!.indexOf('!`') + 2, line!.lastIndexOf('`'))
-    const res = spawnSync('/bin/sh', ['-c', command], { encoding: 'utf8', env: { PATH: '' } })
-    expect(res.status).toBe(0)
-    expect(JSON.parse(res.stdout).error).toContain('mte no está instalado')
+  it('the SKILL.md shell line is one pre-approved command (a compound line is refused by the permission check)', () => {
+    const text = readFileSync(SKILL, 'utf8')
+    expect(text.split('\n')).toContain('Estado actual: !`mte status --json`')
+    expect(text.split('\n')).toContain('allowed-tools: Bash(mte status:*)')
   })
 
   it('SKILL.md carries the line right under the planner heading', () => {

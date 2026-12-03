@@ -61,6 +61,10 @@ function prepareFixture() {
     }
   }
   git('worktree', 'prune')
+  // worktrees Orca no longer tracks (repo re-registered, interrupted run) still hold their branches
+  for (const dir of git('worktree', 'list', '--porcelain').split('\n').filter((l) => l.startsWith('worktree ')).map((l) => l.slice(9)).slice(1)) {
+    git('worktree', 'remove', '--force', dir)
+  }
   git('checkout', '-q', '-f', 'main')
   git('reset', '-q', '--hard', 'e2e-seed')
   git('clean', '-qfdx')
