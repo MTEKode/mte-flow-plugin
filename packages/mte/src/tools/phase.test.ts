@@ -74,6 +74,13 @@ describe('phase tools', () => {
     expect(!size.ok && size.error).toContain('set_phase: invalid input: size')
   })
 
+  it('set_phase(1) without run_id keeps the stored run id (3 → 1 re-exploration)', async () => {
+    writePhase(ws, 3, 'Grill me', { source: 'tool', runId: 'run-5', size: 'S' })
+    const res = await run('set_phase', { phase: 1 })
+    expect(res.ok).toBe(true)
+    expect(readPhase(ws)).toEqual({ ...readPhase(ws)!, phase: 1, name: PHASE_NAMES[0], source: 'tool', runId: 'run-5', size: 'S' })
+  })
+
   it('set_phase(1) stores source tool, then set_phase(2) keeps run_id and size', async () => {
     const first = await run('set_phase', { phase: 1, run_id: 'run-7', size: 'M' })
     expect(first.ok && first.data).toEqual({ phase: 1, name: PHASE_NAMES[0], at: (first.ok && (first.data as { at: string }).at) || '', source: 'tool', size: 'M', runId: 'run-7' })

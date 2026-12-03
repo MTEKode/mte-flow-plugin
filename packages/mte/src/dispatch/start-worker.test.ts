@@ -149,6 +149,38 @@ describe('startWorker', () => {
     })
   })
 
+  it('falls back to worker-list (newest row of the task) when the receipt shape is not recognised', () => {
+    const ws = repo('receipt-list')
+    const rows = ok({
+      workers: [
+        { dispatchId: 'ctx_other', taskId: 'T-9' },
+        { dispatchId: 'ctx_new', taskId: 'T-1' },
+        { dispatchId: 'ctx_old', taskId: 'T-1' }
+      ]
+    })
+    const orca = fake({
+      'worker-list': (args) => (args.includes('--terminal-state') ? noWorkers : rows),
+      'worker-start': () => ok({ unexpected: true }),
+      'worker-show': () => showReceipt
+    })
+    const res = startWorker(ws, ws, {}, orca.run, { taskId: 'T-1', role: 'aux' })
+    expect(res.ok && res.dispatchId).toBe('ctx_new')
+    expect(res.ok && res.warnings).toContain('mte dispatch: warning: dispatch id read from worker-list (receipt shape not recognised)')
+    expect(orca.calls.some((c) => c.join(' ') === 'orchestration worker-list --json --limit 20')).toBe(true)
+    expect(readDispatch(ws, 'ctx_new')).toMatchObject({ role: 'aux', taskId: 'T-1' })
+  })
+
+  it('stores the worker identity normalised (bare session id, trimmed handle)', () => {
+    const ws = repo('identity-norm')
+    const show = ok({
+      dispatch: { id: 'ctx_abc' },
+      worker: { agentTerminalHandle: ' term_1 ', effects: [{ kind: 'terminal', role: 'agent', sessionId: 'orca_session_id:sess-1' }] }
+    })
+    const orca = fake({ 'worker-list': () => noWorkers, 'worker-start': () => startReceipt(), 'worker-show': () => show })
+    expect(startWorker(ws, ws, {}, orca.run, { taskId: 'T-1', role: 'aux' }).ok).toBe(true)
+    expect(readDispatch(ws, 'ctx_abc')?.identity).toEqual({ sessionId: 'sess-1', terminalHandle: 'term_1' })
+  })
+
   it('a failed worktree create returns its status and stderr and skips worker-start', () => {
     const ws = repo('wt-fail')
     const orca = fake({ 'worker-list': () => noWorkers, 'worktree create': () => ({ status: 4, stdout: '', stderr: 'boom\n' }) })
@@ -228,9 +260,20 @@ describe('mte install --worker', () => {
     expect(JSON.parse(readFileSync(join(child, '.claude/settings.local.json'), 'utf8'))).toEqual({ enabledMcpjsonServers: ['mte'] })
     expect(install(child, ws).status).toBe(0)
     const exclude = readFileSync(join(ws, '.git/info/exclude'), 'utf8').split('\n')
-    for (const line of ['.mcp.json', '.claude/settings.json', '.claude/settings.local.json', '.claude/skills/mte-flow/', '.claude/agents/mte-explorer.md', '.mte/']) {
+    for (const line of ['.mcp.json', '.claude/settings.json', '.claude/settings.local.json', '.claude/skills/mte-flow/', '.claude/agents/mte-explorer.md', '.mte/guard.log']) {
       expect(exclude.filter((l) => l === line).length).toBe(1)
     }
+    expect(exclude).not.toContain('.mte/')
+  })
+
+  it('keeps .mte/ visible repo-wide: a new task spec in the main worktree shows in git status', () => {
+    const ws = repo('inst-visible')
+    const child = join(root, 'inst-visible-child')
+    git(ws, 'worktree', 'add', '-q', child)
+    expect(install(child, ws).status).toBe(0)
+    mkdirSync(join(ws, '.mte/tasks'), { recursive: true })
+    writeFileSync(join(ws, '.mte/tasks/x.md'), '# x\n')
+    expect(git(ws, 'status', '--porcelain', '--untracked-files=all').stdout).toContain('.mte/tasks/x.md')
   })
 
   it('merges enabledMcpjsonServers without duplicates', () => {

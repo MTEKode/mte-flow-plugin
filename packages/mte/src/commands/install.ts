@@ -5,7 +5,7 @@ import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { errorMessage } from '../error-message.ts'
 import { gitCommonDir } from '../wiring/state.ts'
-import { writeWorkerMarker } from '../wiring/dispatch-record.ts'
+import { removeWorkerMarker, writeWorkerMarker } from '../wiring/dispatch-record.ts'
 import { resolveWorkspaceRoot, usageError } from './flags.ts'
 import type { Command } from './flags.ts'
 
@@ -250,7 +250,18 @@ function installClaude(ws: string, lines: string[], worker: boolean): void {
   }
 }
 
-const WORKER_EXCLUDES = ['.mcp.json', '.claude/settings.json', '.claude/settings.local.json', '.claude/skills/mte-flow/', '.claude/agents/mte-explorer.md', '.mte/']
+/**
+ * `info/exclude` is shared by every worktree of the repo, so each line hides that path everywhere. `.mte/` itself
+ * holds task specs and release notes, so only the guard log is excluded from it.
+ */
+const WORKER_EXCLUDES = [
+  '.mcp.json',
+  '.claude/settings.json',
+  '.claude/settings.local.json',
+  '.claude/skills/mte-flow/',
+  '.claude/agents/mte-explorer.md',
+  '.mte/guard.log'
+]
 
 /** Appends each line to `<git-common-dir>/info/exclude` once, creating `info/` when needed (never touches `.gitignore`). */
 function addExcludes(ws: string, entries: readonly string[]): void {
@@ -281,6 +292,7 @@ export function installWorkspace(ws: string, opts: InstallOptions = {}): string[
     writeWorkerMarker(ws, opts.plannerWorktree ?? ws)
     addExcludes(ws, WORKER_EXCLUDES)
   } else {
+    removeWorkerMarker(ws) // a plain install makes this worktree a planner's again
     installGitignore(ws)
   }
   return lines

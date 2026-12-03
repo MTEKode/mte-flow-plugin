@@ -9,6 +9,7 @@ import {
   findDispatchByIdentity,
   isWorkerWorktree,
   readDispatch,
+  removeWorkerMarker,
   updateDispatch,
   writeDispatch,
   writeWorkerMarker
@@ -103,5 +104,12 @@ describe('worker marker', () => {
     writeWorkerMarker(linked, main)
     expect(isWorkerWorktree(linked)).toBe(true)
     expect(isWorkerWorktree(main)).toBe(false)
+  })
+
+  it('removeWorkerMarker drops it (true when there was one)', () => {
+    writeWorkerMarker(linked, main)
+    expect(removeWorkerMarker(linked)).toBe(true)
+    expect(isWorkerWorktree(linked)).toBe(false)
+    expect(removeWorkerMarker(linked)).toBe(false)
   })
 })

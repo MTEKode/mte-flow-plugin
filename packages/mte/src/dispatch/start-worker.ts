@@ -8,7 +8,7 @@ import { gatePlanner, pinFlags } from '../wiring/guard-logic.ts'
 import { orcaJson } from '../wiring/orca.ts'
 import type { OrcaRunner } from '../wiring/orca.ts'
 import { getFlag, hasFlag } from '../wiring/shell-parse.ts'
-import { identityFromEnv, logGuard, readPin } from '../wiring/state.ts'
+import { hasIdentity, identityFromEnv, logGuard, readPin, withIdentity } from '../wiring/state.ts'
 import type { Identity, WorkerPin } from '../wiring/state.ts'
 
 export type StartWorkerInput = {
@@ -65,6 +65,17 @@ function dispatchIdOf(result: Json | null): string | undefined {
   return str(dispatch?.id) ?? str(result?.dispatchId) ?? str(worker?.dispatchId)
 }
 
+/**
+ * Fallback when `worker-start` succeeded but its receipt has none of the known id fields: the worker is already
+ * running, so failing would leave it without a record forever. Rows come newest first; the first row of this task wins.
+ */
+function dispatchIdFromList(orca: OrcaRunner, cwd: string, taskId: string): string | undefined {
+  const result = orcaJson(orca(['orchestration', 'worker-list', '--json', '--limit', '20'], cwd))
+  const workers = Array.isArray(result?.workers) ? result.workers : []
+  const row = workers.find((w) => isRecord(w) && w.taskId === taskId && str(w.dispatchId) !== undefined)
+  return isRecord(row) ? str(row.dispatchId) : undefined
+}
+
 /** Best effort: the worker's session and terminal, so its hooks can be bound before its first tool call. */
 function readWorkerShow(orca: OrcaRunner, cwd: string, dispatchId: string): { runId?: string; identity?: Identity } | null {
   const result = orcaJson(orca(['orchestration', 'worker-show', '--dispatch', dispatchId, '--json', '--full'], cwd))
@@ -77,11 +88,10 @@ function readWorkerShow(orca: OrcaRunner, cwd: string, dispatchId: string): { ru
   const sessionId = isRecord(effect) ? str(effect.sessionId) : undefined
   const terminalHandle = str(worker.agentTerminalHandle)
   const runId = isRecord(result.dispatch) ? str(result.dispatch.runId) : undefined
+  const identity = withIdentity(sessionId, terminalHandle)
   return {
     ...(runId === undefined ? {} : { runId }),
-    ...(sessionId === undefined && terminalHandle === undefined
-      ? {}
-      : { identity: { ...(sessionId === undefined ? {} : { sessionId }), ...(terminalHandle === undefined ? {} : { terminalHandle }) } })
+    ...(hasIdentity(identity) ? { identity } : {})
   }
 }
 
@@ -172,7 +182,13 @@ export function startWorker(ws: string, cwd: string, env: NodeJS.ProcessEnv, orc
   if (started.status !== 0) {
     return fail(started.status, started.stderr.trim() || started.stdout.trim() || 'mte dispatch: orca worker-start failed')
   }
-  const dispatchId = dispatchIdOf(orcaJson(started))
+  let dispatchId = dispatchIdOf(orcaJson(started))
+  if (dispatchId === undefined) {
+    dispatchId = dispatchIdFromList(orca, cwd, taskId)
+    if (dispatchId !== undefined) {
+      warnings.push('mte dispatch: warning: dispatch id read from worker-list (receipt shape not recognised)')
+    }
+  }
   if (dispatchId === undefined) {
     return fail(1, `mte dispatch: could not read the dispatch id from orca: ${started.stdout.trim().slice(0, 300)}`)
   }

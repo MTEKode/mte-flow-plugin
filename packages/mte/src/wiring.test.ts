@@ -4,8 +4,9 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSy
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, describe, it } from 'node:test'
+import { isWorkerWorktree, writeWorkerMarker } from './wiring/dispatch-record.ts'
 import { evaluateCommand } from './wiring/guard-logic.ts'
-import { readPlanner, writePhase, writePin, writePlanner } from './wiring/state.ts'
+import { readPhase, readPlanner, writePhase, writePin, writePlanner } from './wiring/state.ts'
 
 const CLI = new URL('./cli.ts', import.meta.url).pathname
 const ASSETS = new URL('../assets/', import.meta.url).pathname
@@ -251,6 +252,24 @@ describe('review fixes', () => {
     ]) {
       assert.equal(evaluateCommand(cmd, worker, ws).allow, false, cmd)
     }
+  })
+
+  it('dispatch -- --name <n> names the created coder worktree and is not forwarded to worker-start', () => {
+    const ws = repo()
+    // worktree create's output is not printed, so a wrapper logs every orca argv to a file
+    const log = join(ws, 'orca.log')
+    const logging = join(ws, 'logging-orca')
+    writeFileSync(logging, `#!/bin/sh\necho "$@" >> "${log}"\nexec "${join(bin, 'fake-orca')}" "$@"\n`)
+    chmodSync(logging, 0o755)
+    const orca = { ORCA_CLI_COMMAND: logging, ORCA_AGENT_SESSION_ID: 'p' }
+    mte(ws, ['planner', 'claim', '--session-id', 'p'])
+    const named = mte(ws, ['dispatch', '--task', 'T-1', '--', '--name', 'feat-x'], orca)
+    assert.equal(named.status, 0)
+    assert.match(readFileSync(log, 'utf8'), /^worktree create --name feat-x --parent-worktree current --json$/m)
+    assert.equal(startLine(named.stderr), 'ORCA orchestration worker-start --task T-1 --worktree path:WT')
+    // no worktree is created with an explicit --worktree, so --name stays a worker-start flag
+    const kept = mte(ws, ['dispatch', '--task', 'T-1', '--', '--worktree', 'current', '--name', 'w'], orca)
+    assert.equal(startLine(kept.stderr), 'ORCA orchestration worker-start --task T-1 --worktree current --name w')
   })
 
   it('dispatch with no identity is denied once a planner is claimed, and never spawns orca', () => {
@@ -800,5 +819,35 @@ describe('AskUserQuestion hook', () => {
     assert.equal(res.status, 0)
     assert.equal(res.stdout.trim(), '')
     assert.match(readFileSync(join(ws, '.mte', 'guard.log'), 'utf8'), /guard failed open/)
+  })
+})
+
+describe('final review fixes', () => {
+  it('a re-claim by the same caller keeps the phase; another caller\'s claim drops it', () => {
+    const ws = repo()
+    writePlanner(ws, { sessionId: 'p' })
+    writePhase(ws, 4, 'Write spec')
+    writePlanner(ws, { sessionId: 'p' })
+    assert.equal(readPhase(ws)?.phase, 4)
+    assert.equal(mte(ws, ['planner', 'claim', '--session-id', 'p']).status, 0)
+    assert.equal(readPhase(ws)?.phase, 4)
+    writePlanner(ws, { sessionId: 'other' })
+    assert.equal(readPhase(ws), null)
+  })
+
+  it('a plain install and a planner claim remove a worker marker', () => {
+    const ws = repo()
+    writeWorkerMarker(ws, '/planner')
+    assert.equal(mte(ws, ['install']).status, 0)
+    assert.equal(isWorkerWorktree(ws), false)
+    writeWorkerMarker(ws, '/planner')
+    assert.equal(mte(ws, ['planner', 'claim', '--session-id', 'p']).status, 0)
+    assert.equal(isWorkerWorktree(ws), false)
+  })
+
+  it('install --worker keeps the marker', () => {
+    const ws = repo()
+    assert.equal(mte(ws, ['install', '--worker']).status, 0)
+    assert.equal(isWorkerWorktree(ws), true)
   })
 })

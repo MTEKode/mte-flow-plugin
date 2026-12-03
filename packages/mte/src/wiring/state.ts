@@ -176,9 +176,17 @@ export function readPlanner(ws: string): PlannerClaim | null {
 }
 
 export function writePlanner(ws: string, identity: Identity): PlannerClaim {
+  let previous: PlannerClaim | null = null
+  try {
+    previous = readPlanner(ws)
+  } catch {
+    // a corrupt claim is replaced like a foreign one
+  }
   const claim = { ...identity, claimedAt: new Date().toISOString() }
   writeJsonFile(plannerPath(ws), claim)
-  rmSync(phasePath(ws), { force: true }) // a new claim starts a new run: the old phase no longer applies
+  if (previous === null || !sameCaller(previous, identity)) {
+    rmSync(phasePath(ws), { force: true }) // another caller's claim starts a new run: the old phase no longer applies
+  }
   return claim
 }
 

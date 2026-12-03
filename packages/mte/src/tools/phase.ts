@@ -42,10 +42,11 @@ function setPhase(ctx: Parameters<ToolDef['handler']>[0], input: Record<string, 
   if (runId !== undefined && !isNonEmptyString(runId)) {
     return invalid('set_phase', 'run_id', 'must be a non-empty string')
   }
-  if (phase === 1 && runId === undefined) {
+  const current = readPhase(ctx.workspaceRoot)
+  // A 3 → 1 re-exploration stays in the same run, so the stored run id is enough.
+  if (phase === 1 && runId === undefined && current?.runId === undefined) {
     return invalid('set_phase', 'run_id', 'required when phase is 1')
   }
-  const current = readPhase(ctx.workspaceRoot)
   if (!canMove(current?.phase ?? null, phase)) {
     const error =
       current === null
@@ -83,13 +84,13 @@ export function phaseTools(): ToolDef[] {
       name: 'set_phase',
       description:
         'Record the run phase (1-8). Moves are checked: forward one step, stay, or the few allowed back moves. ' +
-        'run_id is required for phase 1 and carried over afterwards; size is kept from the previous phase when omitted.',
+        'run_id is required for phase 1 unless a run id is already stored, and carried over afterwards; size is kept from the previous phase when omitted.',
       inputSchema: {
         type: 'object',
         properties: {
           phase: { type: 'integer', minimum: 1, maximum: 8, description: 'Target phase number' },
           size: { type: 'string', description: 'Run size, kept from the previous phase when omitted' },
-          run_id: { type: 'string', description: 'Run id; required when phase is 1' }
+          run_id: { type: 'string', description: 'Run id; required when phase is 1 and no run id is stored yet' }
         },
         required: ['phase']
       },

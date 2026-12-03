@@ -1,4 +1,4 @@
-import { existsSync, readdirSync } from 'node:fs'
+import { existsSync, readdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Role } from '../tools/registry.ts'
 import { MTE_DIR, absoluteGitDir, gitCommonDir, logGuard, readJsonFile, sameCaller, writeJsonFile } from './state.ts'
@@ -95,4 +95,12 @@ export function writeWorkerMarker(ws: string, plannerWorktree: string): void {
 
 export function isWorkerWorktree(ws: string): boolean {
   return existsSync(markerPath(ws))
+}
+
+/** Unmarks the worktree so it can host a planner later (a plain install or a planner claim); true when it was marked. */
+export function removeWorkerMarker(ws: string): boolean {
+  const path = markerPath(ws)
+  const had = existsSync(path)
+  rmSync(path, { force: true })
+  return had
 }

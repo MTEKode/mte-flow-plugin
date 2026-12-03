@@ -1,3 +1,4 @@
+import { removeWorkerMarker } from '../wiring/dispatch-record.ts'
 import { describeIdentity, hasIdentity, readPlanner, removePlanner, sameCaller, writePlanner } from '../wiring/state.ts'
 import type { PlannerClaim } from '../wiring/state.ts'
 import { resolveIdentity, resolveWorkspaceRoot, usageError } from './flags.ts'
@@ -32,7 +33,9 @@ export const plannerClaimCommand: Command = ({ flags, cwd }) => {
   if (current !== null && !sameCaller(current, who) && flags.get('force') !== true) {
     return usageError(`planner already claimed by ${describeIdentity(current)}; use --force to replace it`)
   }
-  console.log(JSON.stringify(writePlanner(root, who)))
+  const claim = writePlanner(root, who)
+  removeWorkerMarker(root) // the planner's worktree is never a worker's
+  console.log(JSON.stringify(claim))
   return 0
 }
 

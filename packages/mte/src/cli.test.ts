@@ -62,9 +62,9 @@ describe('mte cli', () => {
 })
 
 describe('mte memory over stdio', () => {
-  it('exposes the nine memory tools plus the phase and planner tools, with the question queue retired', async () => {
+  it('exposes every tool (memory, phase, planner and worker tools), with the question queue retired', async () => {
     const names = await listTools()
-    expect(names).toHaveLength(14)
+    expect(names).toHaveLength(18)
     for (const name of ['record_decision', 'record_qa', 'search_memory', 'record_task', 'search_tasks', 'get_task']) {
       expect(names).toContain(name)
     }
@@ -74,7 +74,7 @@ describe('mte memory over stdio', () => {
   })
 
   it('accepts --role orchestrator (old .mcp.json installs) and starts', async () => {
-    expect(await listTools(['--role', 'orchestrator'])).toHaveLength(14)
+    expect(await listTools(['--role', 'orchestrator'])).toHaveLength(18)
   })
 
   it('rejects the removed coder/validator roles before any protocol byte', () => {

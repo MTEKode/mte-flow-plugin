@@ -1,8 +1,10 @@
 import { startWorker } from '../dispatch/start-worker.ts'
+import type { StartWorkerInput } from '../dispatch/start-worker.ts'
 import { WORKER_ROLES } from '../tools/registry.ts'
 import type { Role } from '../tools/registry.ts'
 import { runOrca } from '../wiring/orca.ts'
 import type { OrcaRunner } from '../wiring/orca.ts'
+import { getFlag, hasFlag, removeFlags } from '../wiring/shell-parse.ts'
 import { resolveWorkspaceRoot, usageError } from './flags.ts'
 import type { Command } from './flags.ts'
 
@@ -16,6 +18,19 @@ const printingRunner: OrcaRunner = (args, cwd) => {
     process.stderr.write(res.stderr)
   }
   return res
+}
+
+/**
+ * `-- --name <n>` names the coder's child worktree (the playbook's CLI fallback for `dispatch_worker`'s `name`), so it
+ * is taken out of the extra args. Without a created worktree (another role, or an explicit --worktree) it stays a
+ * worker-start flag.
+ */
+function workerInput(taskId: string, role: StartWorkerInput['role'], rest: string[]): StartWorkerInput {
+  const name = getFlag(rest, 'name')
+  if (role !== 'coder' || hasFlag(rest, 'worktree') || name === undefined || name === '') {
+    return { taskId, role, extra: rest }
+  }
+  return { taskId, role, name, extra: removeFlags(rest, ['name']) }
 }
 
 /**
@@ -35,7 +50,7 @@ export const dispatchCommand: Command = ({ flags, cwd, rest = [] }) => {
   if (typeof root !== 'string') {
     return usageError(root.error)
   }
-  const res = startWorker(root, cwd, process.env, printingRunner, { taskId: task, role: role as Exclude<Role, 'planner'>, extra: rest })
+  const res = startWorker(root, cwd, process.env, printingRunner, workerInput(task, role as StartWorkerInput['role'], rest))
   for (const warning of res.warnings) {
     process.stderr.write(`${warning}\n`)
   }
