@@ -1440,7 +1440,8 @@ export const parseRemoteModels = (tail, agent) => [
 
 /**
  * Terminal rows of `mte models` on the run's machine, cached per host so one terminal serves every agent and panel
- * reload for MODELS_TTL_MS. null when no terminal can open there or the run failed (a failure is not cached).
+ * reload for MODELS_TTL_MS. null when no terminal can open there or the run failed. A failure is cached for the TTL
+ * too, so a host with an older mte does not get a new terminal on every panel load.
  */
 const remoteModelRuns = new Map()
 function remoteModels(deps, target) {
@@ -1461,12 +1462,13 @@ function remoteModels(deps, target) {
 
 async function fetchRemoteModels(deps, target, worktree, key) {
   const cached = await deps.storage?.get(key)
-  if (cached?.tail && Date.now() - cached.at < MODELS_TTL_MS) {
-    return cached.tail
+  if ((cached?.tail || cached?.failed) && Date.now() - cached.at < MODELS_TTL_MS) {
+    return cached.failed ? null : cached.tail
   }
   const line = 'mte models && echo MTE_SETUP_"OK" || echo MTE_SETUP_"FAILED"'
   const run = await runInTerminal(deps, { id: worktree, env: target.env }, line, { timeoutMs: 30_000, pollMs: deps.pollMs ?? 1_000, title: 'MTE models', closeOnFailure: true, limit: 200 })
   if (run.error) {
+    await deps.storage?.set(key, { at: Date.now(), failed: true })
     return null
   }
   await deps.storage?.set(key, { at: Date.now(), tail: run.tail })

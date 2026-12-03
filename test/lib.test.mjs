@@ -1314,7 +1314,7 @@ test('a remote target lists seeds plus its ~/.mte/models.json ids; one terminal 
   assert.equal(orcaArgs(calls, 'terminal', 'close').length, 1)
 })
 
-test('a failed remote listing returns seeds and the hint, closes its terminal and is not cached', async () => {
+test('a failed remote listing returns seeds and the hint, closes its terminal and is cached for the TTL', async () => {
   const { deps, calls } = remoteStubs({ terminalTail: ['mte: command not found', 'MTE_SETUP_FAILED'] })
   deps.storage = memStorage()
   const target = { env: null, worktree: 'r-5::/home/u/api', label: 'box', key: 'local|r-5' }
@@ -1322,8 +1322,10 @@ test('a failed remote listing returns seeds and the hint, closes its terminal an
   assert.deepEqual(res.models.map((m) => m.id), ['fable', 'opus', 'sonnet', 'haiku'])
   assert.equal(res.error, REMOTE_HINT)
   assert.equal(orcaArgs(calls, 'terminal', 'close').length, 1)
-  await listModels(deps, { agent: 'claude', target })
-  assert.equal(orcaArgs(calls, 'terminal', 'create').length, 2)
+  const again = await listModels(deps, { agent: 'claude', target })
+  assert.equal(again.error, REMOTE_HINT)
+  assert.deepEqual(again.models.map((m) => m.id), ['fable', 'opus', 'sonnet', 'haiku'])
+  assert.equal(orcaArgs(calls, 'terminal', 'create').length, 1) // an older mte there does not get a new terminal per panel load
 })
 
 test('a remote target without a worktree selector opens no terminal', async () => {
