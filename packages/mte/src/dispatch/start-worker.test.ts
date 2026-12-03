@@ -170,6 +170,18 @@ describe('startWorker', () => {
     expect(readDispatch(ws, 'ctx_new')).toMatchObject({ role: 'aux', taskId: 'T-1' })
   })
 
+  it('the worker-list fallback skips dispatches that already have a record (validator reusing the coder task id)', () => {
+    const ws = repo('receipt-list-skip')
+    const rows = ok({ workers: [{ dispatchId: 'ctx_coder', taskId: 'T-1' }, { dispatchId: 'ctx_validator', taskId: 'T-1' }] })
+    const orca = fake({
+      'worker-list': (args) => (args.includes('--terminal-state') ? noWorkers : rows),
+      'worker-start': () => ok({ unexpected: true }),
+      'worker-show': () => showReceipt
+    })
+    expect(startWorker(ws, ws, {}, orca.run, { taskId: 'T-1', role: 'aux' })).toMatchObject({ ok: true, dispatchId: 'ctx_coder' })
+    expect(startWorker(ws, ws, {}, orca.run, { taskId: 'T-1', role: 'aux' })).toMatchObject({ ok: true, dispatchId: 'ctx_validator' })
+  })
+
   it('stores the worker identity normalised (bare session id, trimmed handle)', () => {
     const ws = repo('identity-norm')
     const show = ok({

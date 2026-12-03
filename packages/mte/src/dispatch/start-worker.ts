@@ -2,7 +2,7 @@ import { errorMessage } from '../error-message.ts'
 import { installWorkspace } from '../commands/install.ts'
 import { pinRoleFor } from '../commands/pin.ts'
 import type { Role } from '../tools/registry.ts'
-import { writeDispatch } from '../wiring/dispatch-record.ts'
+import { readDispatch, writeDispatch } from '../wiring/dispatch-record.ts'
 import type { DispatchRecord } from '../wiring/dispatch-record.ts'
 import { gatePlanner, pinFlags } from '../wiring/guard-logic.ts'
 import { orcaJson } from '../wiring/orca.ts'
@@ -67,12 +67,16 @@ function dispatchIdOf(result: Json | null): string | undefined {
 
 /**
  * Fallback when `worker-start` succeeded but its receipt has none of the known id fields: the worker is already
- * running, so failing would leave it without a record forever. Rows come newest first; the first row of this task wins.
+ * running, so failing would leave it without a record forever. The first row of this task with no record yet wins
+ * (validator and QA reuse the coder's task id, and the row order is not documented).
  */
-function dispatchIdFromList(orca: OrcaRunner, cwd: string, taskId: string): string | undefined {
+function dispatchIdFromList(orca: OrcaRunner, cwd: string, ws: string, taskId: string): string | undefined {
   const result = orcaJson(orca(['orchestration', 'worker-list', '--json', '--limit', '20'], cwd))
   const workers = Array.isArray(result?.workers) ? result.workers : []
-  const row = workers.find((w) => isRecord(w) && w.taskId === taskId && str(w.dispatchId) !== undefined)
+  const row = workers.find((w) => {
+    const id = isRecord(w) && w.taskId === taskId ? str(w.dispatchId) : undefined
+    return id !== undefined && readDispatch(ws, id) === null
+  })
   return isRecord(row) ? str(row.dispatchId) : undefined
 }
 
@@ -184,7 +188,7 @@ export function startWorker(ws: string, cwd: string, env: NodeJS.ProcessEnv, orc
   }
   let dispatchId = dispatchIdOf(orcaJson(started))
   if (dispatchId === undefined) {
-    dispatchId = dispatchIdFromList(orca, cwd, taskId)
+    dispatchId = dispatchIdFromList(orca, cwd, ws, taskId)
     if (dispatchId !== undefined) {
       warnings.push('mte dispatch: warning: dispatch id read from worker-list (receipt shape not recognised)')
     }

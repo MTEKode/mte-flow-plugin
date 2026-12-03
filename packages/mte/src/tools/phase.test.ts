@@ -12,7 +12,7 @@ import { callTool } from './registry.ts'
 import type { ToolContext } from './registry.ts'
 
 const CLI = new URL('../cli.ts', import.meta.url).pathname
-const BACK: Record<number, number[]> = { 3: [1, 2], 4: [2, 3], 6: [5] }
+const BACK: Record<number, number[]> = { 3: [1, 2], 4: [2, 3], 6: [5], 8: [1] }
 
 function expected(from: number | null, to: number): boolean {
   if (from === null) {

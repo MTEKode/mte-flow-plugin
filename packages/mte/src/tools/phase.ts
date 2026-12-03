@@ -4,8 +4,8 @@ import type { ToolDef, ToolResult } from './registry.ts'
 
 export const PHASE_NAMES = ['Exploración', 'Brainstorming', 'Grill me', 'Write spec', 'Coder', 'QA', 'Resumen', 'PR en draft'] as const
 
-/** Back moves the planner may make; everything else only goes forward one step or stays put. */
-const BACK_MOVES: Readonly<Record<number, readonly number[]>> = { 3: [1, 2], 4: [2, 3], 6: [5] }
+/** Back moves the planner may make (8 → 1 opens the next run); everything else only goes forward one step or stays put. */
+const BACK_MOVES: Readonly<Record<number, readonly number[]>> = { 3: [1, 2], 4: [2, 3], 6: [5], 8: [1] }
 
 /** `null → 1`; `n → n` (idempotent); `n → n+1`; plus the few back moves above. Anything outside 1..8 is refused. */
 export function canMove(from: number | null, to: number): boolean {
