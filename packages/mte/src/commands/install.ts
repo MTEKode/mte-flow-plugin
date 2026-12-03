@@ -11,21 +11,36 @@ const ASSETS = new URL('../../assets/', import.meta.url)
 const GITIGNORE_LINES = ['.mte/memory.db*', '.mte/planner.json', '.mte/guard.log']
 
 /**
- * Runnable `mte-memory` MCP entry: node + the absolute realpath of the CLI file being run
+ * Runnable `mte` MCP entry: node + the absolute realpath of the CLI file being run
  * (dev `src/cli.ts` or packed `dist/cli.js`), so it starts regardless of PATH and shebangs.
  */
-function memoryMcpEntry(): Json {
+function mcpEntry(): Json {
   const entry = process.argv[1]
   if (entry === undefined) {
     throw new Error('cannot resolve the mte CLI entry point to write .mcp.json')
   }
-  return { command: process.execPath, args: [realpathSync(resolve(entry)), 'memory'] }
+  return { command: process.execPath, args: [realpathSync(resolve(entry)), 'mcp'] }
 }
 
 type Json = Record<string, unknown>
 
 const isRecord = (value: unknown): value is Json =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
+
+/**
+ * True for the `mte-memory` entry earlier installs generated (`... memory` or `... memory --role orchestrator`,
+ * under node or the bare `mte` command); anything else under that key is the user's and stays.
+ */
+function isGeneratedMemoryEntry(entry: unknown): boolean {
+  if (!isRecord(entry) || !Array.isArray(entry.args)) {
+    return false
+  }
+  const args = entry.args.map(String)
+  const tail = args.slice(-3).join(' ')
+  const isMemoryTail = args.at(-1) === 'memory' || tail === 'memory --role orchestrator'
+  const command = typeof entry.command === 'string' ? entry.command : ''
+  return isMemoryTail && (command === 'mte' || command === process.execPath || /(^|\/)node$/.test(command))
+}
 
 const asset = (path: string): string => readFileSync(new URL(path, ASSETS), 'utf8')
 
@@ -158,7 +173,11 @@ function installClaude(ws: string): void {
     hooks.Stop = stop
   })
   mergeJson(join(ws, '.mcp.json'), (doc) => {
-    child(doc, 'mcpServers', '.mcp.json')['mte-memory'] = memoryMcpEntry()
+    const servers = child(doc, 'mcpServers', '.mcp.json')
+    servers.mte = mcpEntry()
+    if (isGeneratedMemoryEntry(servers['mte-memory'])) {
+      delete servers['mte-memory']
+    }
   })
 }
 
@@ -173,7 +192,7 @@ function installGitignore(ws: string): void {
 }
 
 /**
- * `mte install [--workspace p]`: wires the Claude skill, hook and memory MCP; idempotent, merges JSON without
+ * `mte install [--workspace p]`: wires the Claude skill, hook and `mte` MCP server; idempotent, merges JSON without
  * clobbering unrelated keys. `mte install --user` only installs the user-level skill (needs no repo).
  */
 export const installCommand: Command = ({ flags, cwd }) => {

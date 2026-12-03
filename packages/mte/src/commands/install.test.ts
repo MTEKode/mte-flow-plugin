@@ -27,7 +27,7 @@ function install(ws: string) {
 }
 
 const readJson = (path: string): Record<string, any> => JSON.parse(readFileSync(path, 'utf8'))
-const expectedEntry = { command: process.execPath, args: [realpathSync(CLI), 'memory'] }
+const expectedEntry = { command: process.execPath, args: [realpathSync(CLI), 'mcp'] }
 
 describe('mte install .mcp.json', () => {
   it('writes a runnable node+entry memory server, idempotently, preserving unrelated keys', () => {
@@ -35,9 +35,9 @@ describe('mte install .mcp.json', () => {
     writeFileSync(join(ws, '.mcp.json'), JSON.stringify({ mcpServers: { other: { command: 'x' } } }))
     expect(install(ws).status).toBe(0)
     const doc = readJson(join(ws, '.mcp.json'))
-    expect(Object.keys(doc.mcpServers).sort()).toEqual(['mte-memory', 'other'])
+    expect(Object.keys(doc.mcpServers).sort()).toEqual(['mte', 'other'])
     expect(doc.mcpServers.other).toEqual({ command: 'x' })
-    expect(doc.mcpServers['mte-memory']).toEqual(expectedEntry)
+    expect(doc.mcpServers.mte).toEqual(expectedEntry)
 
     const path = join(ws, '.mcp.json')
     const beforeText = readFileSync(path, 'utf8')
@@ -47,14 +47,36 @@ describe('mte install .mcp.json', () => {
     expect(statSync(path).mtimeMs).toBe(beforeMtime)
   })
 
-  it('replaces the retired { command: "mte", args: [...role] } entry', () => {
+  it('removes the generated mte-memory entry and writes the mte one', () => {
     const ws = workspace('mcp-legacy')
     writeFileSync(
       join(ws, '.mcp.json'),
       JSON.stringify({ mcpServers: { 'mte-memory': { command: 'mte', args: ['memory', '--role', 'orchestrator'] } } })
     )
     expect(install(ws).status).toBe(0)
-    expect(readJson(join(ws, '.mcp.json')).mcpServers['mte-memory']).toEqual(expectedEntry)
+    const servers = readJson(join(ws, '.mcp.json')).mcpServers
+    expect(servers.mte).toEqual(expectedEntry)
+    expect(servers['mte-memory']).toBeUndefined()
+  })
+
+  it('removes a node+entry mte-memory entry written by the previous installer', () => {
+    const ws = workspace('mcp-prev')
+    writeFileSync(
+      join(ws, '.mcp.json'),
+      JSON.stringify({ mcpServers: { 'mte-memory': { command: process.execPath, args: ['/x/dist/cli.js', 'memory'] } } })
+    )
+    expect(install(ws).status).toBe(0)
+    expect(Object.keys(readJson(join(ws, '.mcp.json')).mcpServers)).toEqual(['mte'])
+  })
+
+  it('keeps a foreign mte-memory entry', () => {
+    const ws = workspace('mcp-foreign')
+    const foreign = { command: 'other-memory', args: ['serve'] }
+    writeFileSync(join(ws, '.mcp.json'), JSON.stringify({ mcpServers: { 'mte-memory': foreign } }))
+    expect(install(ws).status).toBe(0)
+    const servers = readJson(join(ws, '.mcp.json')).mcpServers
+    expect(servers['mte-memory']).toEqual(foreign)
+    expect(servers.mte).toEqual(expectedEntry)
   })
 
   it('aborts on invalid JSON without writing it', () => {

@@ -25,13 +25,13 @@ function mte(args: string[], env: Record<string, string | undefined> = {}) {
   })
 }
 
-/** Drives `mte memory` over stdio: initialize + tools/list, returns the tool names. */
+/** Drives `mte memory` (alias of `mte mcp`) over stdio: initialize + tools/list, returns the tool names. */
 async function listTools(args: string[] = []): Promise<string[]> {
   const child = spawn(process.execPath, [CLI, 'memory', ...args, '--workspace', fixture])
   const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]()
   const send = (message: unknown) => child.stdin.write(`${JSON.stringify(message)}\n`)
   const next = async (): Promise<Record<string, any>> => JSON.parse((await lines.next()).value)
-  send({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2024-11-05' } })
+  send({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'test', version: '0' } } })
   expect((await next()).result.serverInfo.version).toBe(readPackageVersion())
   send({ jsonrpc: '2.0', method: 'notifications/initialized' })
   send({ jsonrpc: '2.0', id: 2, method: 'tools/list' })

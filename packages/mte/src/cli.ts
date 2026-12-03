@@ -6,7 +6,7 @@ import { deployCheckConfigCommand, deployCheckValidatedCommand } from './command
 import type { Command, Flags } from './commands/flags.ts'
 import { guardCommand } from './commands/guard.ts'
 import { installCommand } from './commands/install.ts'
-import { memoryCommand } from './commands/memory.ts'
+import { mcpCommand } from './commands/mcp.ts'
 import { phaseCommand, phaseShowCommand } from './commands/phase.ts'
 import { pinGetCommand, pinSetCommand } from './commands/pin.ts'
 import { plannerClaimCommand, plannerReleaseCommand, plannerShowCommand } from './commands/planner.ts'
@@ -17,7 +17,9 @@ import { readPackageVersion } from './version.ts'
  * Extension point: later commands (guard, dispatch, pin, planner, install) register here.
  */
 export const COMMANDS: Record<string, Command> = {
-  memory: memoryCommand,
+  mcp: mcpCommand,
+  // Alias: installs written before the tool engine still launch `mte memory`.
+  memory: mcpCommand,
   check: checkCommand,
   'deploy-check config': deployCheckConfigCommand,
   'deploy-check validated': deployCheckValidatedCommand,
@@ -39,7 +41,7 @@ export const BOOLEAN_FLAGS: Set<string> = new Set(['json', 'failed', 'detect', '
 const HELP = `mte - MTE Flow engine
 
 Usage:
-  mte memory [--role orchestrator] [--workspace <path>]                  stdio MCP memory server (planner-only; coder/validator roles removed)
+  mte mcp [--workspace <path>]                                            stdio MCP server (role-aware tools; "mte memory" is an alias)
   mte check [--json]                                                      run lint/typecheck/test; exit code = failing groups
   mte deploy-check config [--json]                                        show deploy-check config (never the password)
   mte deploy-check validated --summary <text> [--failed]                  report on the linked Linear issue

@@ -22,7 +22,7 @@ function goodRun() {
     bash(2, 'mte dispatch --task t2'),
     say(2, '## Fase 6 — QA'),
     bash(2, 'mte dispatch --task t3 --role qa'),
-    { kind: 'tool', turn: 2, name: 'mcp__mte-memory__record_task' },
+    { kind: 'tool', turn: 2, name: 'mcp__mte__record_task' },
     say(2, '## Fase 7 — Resumen'),
     say(2, '## Fase 8 — PR en draft')
   ]

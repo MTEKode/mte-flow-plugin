@@ -558,9 +558,9 @@ describe('mte install', () => {
     assert.deepEqual(settings.hooks.Stop, [{ hooks: [{ type: 'command', command: 'mte phase --claude-hook' }] }])
     assert.equal(settings.hooks.PreToolUse.length, 2)
     const mcp = JSON.parse(readFileSync(join(ws, '.mcp.json'), 'utf8'))
-    assert.deepEqual(Object.keys(mcp.mcpServers), ['other', 'mte-memory'])
+    assert.deepEqual(Object.keys(mcp.mcpServers), ['other', 'mte'])
     // Runnable entry: the node that ran the install plus the real CLI file, independent of PATH.
-    assert.deepEqual(mcp.mcpServers['mte-memory'], { command: process.execPath, args: [realpathSync(CLI), 'memory'] })
+    assert.deepEqual(mcp.mcpServers.mte, { command: process.execPath, args: [realpathSync(CLI), 'mcp'] })
     assert.deepEqual(readFileSync(join(ws, '.gitignore'), 'utf8').split('\n').slice(0, 2), ['node_modules', '.mte/memory.db*'])
   })
 
