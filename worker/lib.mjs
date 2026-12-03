@@ -754,10 +754,6 @@ export function remoteSetupLine(settings, { npm = true } = {}) {
   return `${steps.map((a) => a.join(' ')).join(' && ')} && echo MTE_SETUP_"OK" || echo MTE_SETUP_"FAILED"`
 }
 
-/**
- * Runs remoteSetupLine in an Orca terminal opened in `target` (on its own host: SSH or a paired server) and waits for
- * its marker. Closes the terminal on success; leaves it open on failure so the person can read why. null when ok.
- */
 /** Runs one shell line in an Orca terminal of `target` and waits for its marker: `{ tail }` when it printed OK, `{ error, tail }` otherwise. Closes the terminal only on OK. */
 async function runInTerminal(deps, target, line, { timeoutMs, pollMs, title = 'MTE setup', closeOnFailure = false, limit = 60 }) {
   let handle
@@ -1438,7 +1434,7 @@ export function readExtraModels(deps, agent) {
 /** Ids of `MTE_MODEL <agent> <id>` rows (what `mte models` prints), in order, without duplicates. */
 export const parseRemoteModels = (tail, agent) => [
   ...new Set(
-    (tail ?? []).map((l) => /^MTE_MODEL (\S+) (\S+)$/.exec(String(l).trim())).filter((m) => m && m[1] === agent).map((m) => m[2])
+    (tail ?? []).map((l) => /^MTE_MODEL (\S+) (\S+)$/.exec(String(l).trim())).filter((m) => m && m[1] === agent && /^[A-Za-z0-9_./:=@%+,-]+$/.test(m[2])).map((m) => m[2])
   )
 ]
 
@@ -1446,12 +1442,24 @@ export const parseRemoteModels = (tail, agent) => [
  * Terminal rows of `mte models` on the run's machine, cached per host so one terminal serves every agent and panel
  * reload for MODELS_TTL_MS. null when no terminal can open there or the run failed (a failure is not cached).
  */
-async function remoteModels(deps, target) {
+const remoteModelRuns = new Map()
+function remoteModels(deps, target) {
   const worktree = typeof target?.worktree === 'string' ? target.worktree.trim() : ''
   if (!worktree) {
-    return null // no workspace there yet: Orca cannot open a terminal on that machine
+    return Promise.resolve(null) // no workspace there yet: Orca cannot open a terminal on that machine
   }
   const key = `models:remote:${target.env ?? 'local'}|${target.label ?? worktree}`
+  // the panel asks for every harness at once: concurrent callers for one host share one terminal
+  const running = remoteModelRuns.get(key)
+  if (running) {
+    return running
+  }
+  const run = fetchRemoteModels(deps, target, worktree, key).finally(() => remoteModelRuns.delete(key))
+  remoteModelRuns.set(key, run)
+  return run
+}
+
+async function fetchRemoteModels(deps, target, worktree, key) {
   const cached = await deps.storage?.get(key)
   if (cached?.tail && Date.now() - cached.at < MODELS_TTL_MS) {
     return cached.tail

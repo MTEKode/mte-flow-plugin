@@ -1294,6 +1294,7 @@ test('parseRemoteModels reads MTE_MODEL rows of one agent, in order, without dup
   assert.deepEqual(parseRemoteModels(tail, 'claude'), ['a/b', 'c'])
   assert.deepEqual(parseRemoteModels(tail, 'antigravity'), ['x'])
   assert.deepEqual(parseRemoteModels(undefined, 'claude'), [])
+  assert.deepEqual(parseRemoteModels(['MTE_MODEL claude ok/id', 'MTE_MODEL claude bad$(x)', 'MTE_MODEL claude a;b'], 'claude'), ['ok/id'])
 })
 
 test('a remote target lists seeds plus its ~/.mte/models.json ids; one terminal serves both agents within the TTL', async () => {
@@ -1331,4 +1332,22 @@ test('a remote target without a worktree selector opens no terminal', async () =
   const res = await listModels(deps, { agent: 'claude', target: { env: 'env-1', worktree: null, label: 'box' } })
   assert.equal(res.error, REMOTE_HINT)
   assert.equal(orcaArgs(calls, 'terminal', 'create').length, 0)
+})
+
+test('concurrent models.list calls for one host share a single terminal on a cold cache', async () => {
+  const { deps, calls } = remoteStubs({ terminalTail: ['MTE_MODEL claude gw/qwen', 'MTE_MODEL antigravity gem-x', 'MTE_SETUP_OK'] })
+  deps.storage = memStorage()
+  const target = { env: null, worktree: 'r-5::/home/u/api', label: 'box', key: 'local|r-5' }
+  const [claude, agy] = await Promise.all([listModels(deps, { agent: 'claude', target }), listModels(deps, { agent: 'antigravity', target })])
+  assert.equal(orcaArgs(calls, 'terminal', 'create').length, 1)
+  assert.ok(claude.models.some((m) => m.id === 'gw/qwen'))
+  assert.deepEqual(agy.models.map((m) => m.id), ['gem-x'])
+})
+
+test('two different hosts do not share the remote models cache', async () => {
+  const { deps, calls } = remoteStubs({ terminalTail: ['MTE_MODEL claude gw/qwen', 'MTE_SETUP_OK'] })
+  deps.storage = memStorage()
+  await listModels(deps, { agent: 'claude', target: { worktree: 'r-5::/a', label: 'box' } })
+  await listModels(deps, { agent: 'claude', target: { worktree: 'r-6::/b', label: 'other' } })
+  assert.equal(orcaArgs(calls, 'terminal', 'create').length, 2)
 })
