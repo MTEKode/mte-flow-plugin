@@ -11,7 +11,7 @@ import { createWorkspaceArgs, goalSlug, parseRef } from '../panel/logic.mjs'
 export const PROMPT_MAX = 4000
 export const TRUNCATION_MARKER = '\n[goal truncated]'
 /** The mte CLI version this plugin release is built for; the setup installs it when `mte` is missing or older. */
-export const REQUIRED_MTE_VERSION = '0.9.2'
+export const REQUIRED_MTE_VERSION = '0.9.3'
 export const MIN_NODE_MAJOR = 24
 export const tarballUrl = (version) =>
   `https://github.com/MTEKode/mte-flow-plugin/releases/download/mte-v${version}/mtekode-mte-${version}.tgz`
@@ -184,6 +184,11 @@ export async function readSettings(host) {
 
 /** The focused workspace as `workspace.list` knows it (its id is what the other workspace methods take), or null. */
 export async function resolveWorkspace(host) {
+  // the person's own pick in the panel beats the focus Orca reports (which can be a same-named local workspace)
+  const pinned = host.pinned?.()
+  if (pinned) {
+    return pinned
+  }
   const ctx = (await host.call('workspace.readContext', {})) ?? host.lastContext?.() ?? null
   if (!ctx) {
     return null
@@ -203,6 +208,31 @@ export async function resolveWorkspace(host) {
 }
 
 const stripRef = (b) => String(b ?? '').replace(/^refs\/heads\//, '')
+
+/**
+ * Every workspace a run can happen in, for the panel's picker: this machine's (`workspace.list`) and each paired
+ * Orca server's (`worktree list --environment`). `{ key, label, ws }`; `ws` is what resolveWorkspace returns.
+ */
+export async function listWorkspaceOptions(deps) {
+  const { workspaces = [] } = (await deps.host.call('workspace.list', {}).catch(() => null)) ?? {}
+  const local = workspaces.map((w) => ({
+    key: `local|${w.id}`,
+    label: `${w.name} · ${w.path}`,
+    ws: { id: w.id, name: w.name, path: w.path, branch: w.branch, hostId: w.hostId ?? 'local' }
+  }))
+  const envs = (await orcaJson(deps, ['environment', 'list']).catch(() => null))?.environments ?? []
+  const remote = await Promise.all(
+    envs.map(async (e) => {
+      const rows = (await orcaJson(deps, ['worktree', 'list', '--environment', e.id]).catch(() => null))?.worktrees ?? []
+      const host = e.name || e.id
+      return rows.map((w) => {
+        const name = w.displayName ?? w.name ?? String(w.path ?? '').split(/[\\/]/).pop()
+        return { key: `${e.id}|${w.id}`, label: `${name} · ${w.path} (on ${host})`, ws: { id: w.id, name, path: w.path, branch: stripRef(w.branch), env: e.id, host, selector: w.id } }
+      })
+    })
+  )
+  return [...local, ...remote.flat()]
+}
 
 /**
  * The focused workspace when it lives on a paired Orca server: each server's `worktree list` is searched for the same

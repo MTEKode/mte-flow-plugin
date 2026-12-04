@@ -9,6 +9,7 @@ import {
   dismissDepthReminder,
   ensureSetup,
   findRemoteWorkspace,
+  listWorkspaceOptions,
   listRepos,
   repoOfWorkspace,
   mteIsCurrent,
@@ -43,6 +44,8 @@ export default async function activate(orca) {
   // The workspace the person last had in front of them: clicking into this panel can leave Orca with no focused
   // workspace (readContext answers null), so the last real one from `workspace.changed` stands in for it.
   let lastContext = null
+  // the workspace picked in the panel ({ key, ws }); null follows the focused one
+  let pinned = null
   orca.events?.on?.('workspace.changed', ({ context }) => {
     if (context?.workspaceId) {
       lastContext = context
@@ -52,6 +55,7 @@ export default async function activate(orca) {
   const host = {
     call: (method, params) => orca.host.call(method, params),
     lastContext: () => lastContext,
+    pinned: () => pinned?.ws ?? null,
     // a focused workspace that is not on this machine is looked up on the paired Orca servers
     findRemote: (ctx, opts) => findRemoteWorkspace(deps, ctx, opts),
     settings: async () =>
@@ -125,6 +129,7 @@ export default async function activate(orca) {
       resolveWorkspace(host).catch(() => null),
       listRepos(deps)
     ])
+    const workspaceOptions = (await listWorkspaceOptions(deps).catch(() => [])).map(({ key, label }) => ({ key, label }))
     // the focused workspace's planner claim: the panel warns about a conflict before Start, not after a failed one
     let claim = null
     let claimError = null
@@ -149,6 +154,8 @@ export default async function activate(orca) {
       settings,
       mte,
       workspace,
+      workspaceOptions,
+      workspacePin: pinned?.key ?? null,
       repos,
       focusedRepoKey: repoOfWorkspace(repos, workspace)?.key ?? null,
       claim,
@@ -197,6 +204,11 @@ export default async function activate(orca) {
     await dismissDepthReminder(orca.storage)
     orca.panels.post('state.changed', {})
     return { ok: true }
+  })
+  orca.panels.handle('workspace.pin', async ({ key }) => {
+    pinned = key ? ((await listWorkspaceOptions(deps)).find((o) => o.key === key) ?? null) : null
+    orca.panels.post('state.changed', {})
+    return { ok: true, pinned: pinned?.key ?? null }
   })
   orca.panels.handle('workspace.focus', async ({ workspace }) => focusWorkspace(host, workspace))
   orca.panels.handle('worker.release', async ({ dispatchId }) => afterMutation(await releaseWorker(deps, dispatchId)))

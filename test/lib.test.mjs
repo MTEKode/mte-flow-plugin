@@ -30,6 +30,7 @@ import {
   goalFromLinks,
   resolveWorkspace,
   findRemoteWorkspace,
+  listWorkspaceOptions,
   targetArgs,
   installInWorkspace as installHere,
   remoteSetupLine,
@@ -1244,6 +1245,20 @@ test('a focused remote workspace wins over a local one that only shares its name
   assert.equal((await resolveWorkspace(host))?.env, 'env-1')
   const here = { ...host, call: async (m) => (m === 'workspace.readContext' ? { ...REMOTE_CTX, workspaceId: 'identity:wt2:local:zz' } : { workspaces: [twin] }) }
   assert.equal((await resolveWorkspace(here))?.path, 'E:/wt/eng-1051')
+})
+
+test('the workspace picker lists local and paired-server workspaces, and a pick beats the focus', async () => {
+  const { deps } = pairedStubs()
+  const here = { id: 'identity:wt2:local:zz', name: 'main', branch: 'main', path: 'E:/wt/kumose' }
+  const host = { ...deps.host, call: async (m) => (m === 'workspace.readContext' ? { workspaceId: here.id } : m === 'workspace.list' ? { workspaces: [here] } : null) }
+  const options = await listWorkspaceOptions({ ...deps, host })
+  assert.deepEqual(options.map((o) => [o.key, o.label]), [
+    ['local|identity:wt2:local:zz', 'main · E:/wt/kumose'],
+    ['env-1|r-1::/Users/m/wt/eng-1051', 'eng-1051 · /Users/m/wt/eng-1051 (on win-pc)']
+  ])
+  assert.equal((await resolveWorkspace(host)).path, 'E:/wt/kumose')
+  const ws = await resolveWorkspace({ ...host, pinned: () => options[1].ws })
+  assert.deepEqual([ws.id, ws.env, ws.host, ws.branch], ['r-1::/Users/m/wt/eng-1051', 'env-1', 'win-pc', 'MTEKode/eng-1051'])
 })
 
 test('a focused workspace on a paired server is found there by its instance id', async () => {

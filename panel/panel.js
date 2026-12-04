@@ -319,6 +319,8 @@ const startRun = (replace = false) =>
     (r) => { st.links = []; return startNote(r) })
 $('start').onclick = () => startRun(false)
 // the name/base inputs only exist for a new-workspace start
+// the run's workspace: follow Orca's focus, or the person's own pick (a workspace on a paired server included)
+$('ws-pick').onchange = (e) => void req('workspace.pin', { key: e.target.value || null }).then(load)
 $('new-ws').onchange = (e) => {
   $('ws-fields').hidden = !e.target.checked
   render()
@@ -398,6 +400,13 @@ function render() {
   $('active').textContent = `${s?.activeWorkers ?? 0} active`
   const version = s ? mteRow(s.mte) : null
   $('ws').textContent = (s?.workspace ? `Workspace: ${s.workspace.name} · ${s.workspace.path}${s.workspace.host ? ` (on ${s.workspace.host})` : ''}` : 'No workspace focused.') + (version ? ` · ${version}` : '')
+  const pick = $('ws-pick')
+  const wanted = ['', ...(s?.workspaceOptions ?? []).map((o) => o.key)].join('\n')
+  if (pick.dataset.keys !== wanted) {
+    pick.dataset.keys = wanted
+    pick.replaceChildren(el('option', { value: '', textContent: 'Workspace: follow the focused one' }), ...(s?.workspaceOptions ?? []).map((o) => el('option', { value: o.key, textContent: o.label })))
+  }
+  pick.value = s?.workspacePin ?? ''
   // new-workspace repo picker: keep the person's pick across reloads; default to the focused workspace's repo
   const repos = s?.repos ?? []
   if (!repos.some((r) => r.key === st.repoKey)) st.repoKey = repos.some((r) => r.key === s?.focusedRepoKey) ? s.focusedRepoKey : ''
