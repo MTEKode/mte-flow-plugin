@@ -11,7 +11,7 @@ import { createWorkspaceArgs, goalSlug, parseRef } from '../panel/logic.mjs'
 export const PROMPT_MAX = 4000
 export const TRUNCATION_MARKER = '\n[goal truncated]'
 /** The mte CLI version this plugin release is built for; the setup installs it when `mte` is missing or older. */
-export const REQUIRED_MTE_VERSION = '0.9.1'
+export const REQUIRED_MTE_VERSION = '0.9.2'
 export const MIN_NODE_MAJOR = 24
 export const tarballUrl = (version) =>
   `https://github.com/MTEKode/mte-flow-plugin/releases/download/mte-v${version}/mtekode-mte-${version}.tgz`
@@ -189,14 +189,17 @@ export async function resolveWorkspace(host) {
     return null
   }
   const { workspaces } = await host.call('workspace.list', {})
-  const row =
-    workspaces.find((w) => ctx.workspaceId && w.id === ctx.workspaceId) ??
-    workspaces.find((w) => w.branch === ctx.branch && w.name === ctx.displayName)
-  if (row) {
-    return { id: row.id, name: row.name, path: row.path, branch: row.branch, hostId: row.hostId ?? 'local' }
-  }
-  // not on this machine: a workspace of a paired Orca server (shown in this sidebar) is found on that server
-  return host.findRemote ? host.findRemote(ctx) : null
+  const local = (row) => row && { id: row.id, name: row.name, path: row.path, branch: row.branch, hostId: row.hostId ?? 'local' }
+  // ids first, on this machine and then on the paired servers (their workspaces show in this sidebar): a remote
+  // `main` must never resolve to a local workspace that merely shares its name and branch
+  return (
+    local(workspaces.find((w) => ctx.workspaceId && w.id === ctx.workspaceId)) ??
+    (await host.findRemote?.(ctx, { exact: true })) ??
+    // an id that names another host (`identity:wt2:<host>:<instance>`) is never matched here by name
+    (/^identity:wt2:(?!local:)/.test(String(ctx.workspaceId ?? '')) ? null : local(workspaces.find((w) => w.branch === ctx.branch && w.name === ctx.displayName))) ??
+    (await host.findRemote?.(ctx)) ??
+    null
+  )
 }
 
 const stripRef = (b) => String(b ?? '').replace(/^refs\/heads\//, '')
@@ -206,14 +209,14 @@ const stripRef = (b) => String(b ?? '').replace(/^refs\/heads\//, '')
  * instance id (the last segment of Orca's `identity:wt2:<host>:<instance>` ids), then for the same name and branch.
  * `env` marks it remote: mte runs there through an Orca terminal, never on this machine. null when no server has it.
  */
-export async function findRemoteWorkspace(deps, ctx) {
+export async function findRemoteWorkspace(deps, ctx, { exact = false } = {}) {
   const instance = String(ctx?.workspaceId ?? '').split(':').pop()
   const envs = (await orcaJson(deps, ['environment', 'list']).catch(() => null))?.environments ?? []
   for (const e of envs) {
     const rows = (await orcaJson(deps, ['worktree', 'list', '--environment', e.id]).catch(() => null))?.worktrees ?? []
     const hit =
       rows.find((w) => instance && (w.instanceId === instance || w.identity?.instanceId === instance)) ??
-      rows.find((w) => (w.displayName ?? w.name) === ctx.displayName && stripRef(w.branch) === stripRef(ctx.branch))
+      (exact ? undefined : rows.find((w) => (w.displayName ?? w.name) === ctx.displayName && stripRef(w.branch) === stripRef(ctx.branch)))
     if (hit) {
       return { id: hit.id, name: hit.displayName ?? ctx.displayName, path: hit.path, branch: stripRef(hit.branch), env: e.id, host: e.name || e.id, selector: hit.id }
     }

@@ -1237,6 +1237,15 @@ function pairedStubs() {
   return s
 }
 
+test('a focused remote workspace wins over a local one that only shares its name and branch', async () => {
+  const { deps } = pairedStubs()
+  const twin = { id: 'identity:wt2:local:zz', name: 'eng-1051', branch: 'MTEKode/eng-1051', path: 'E:/wt/eng-1051' }
+  const host = { ...deps.host, call: async (m) => (m === 'workspace.readContext' ? REMOTE_CTX : m === 'workspace.list' ? { workspaces: [twin] } : null), findRemote: (ctx, opts) => findRemoteWorkspace(deps, ctx, opts) }
+  assert.equal((await resolveWorkspace(host))?.env, 'env-1')
+  const here = { ...host, call: async (m) => (m === 'workspace.readContext' ? { ...REMOTE_CTX, workspaceId: 'identity:wt2:local:zz' } : { workspaces: [twin] }) }
+  assert.equal((await resolveWorkspace(here))?.path, 'E:/wt/eng-1051')
+})
+
 test('a focused workspace on a paired server is found there by its instance id', async () => {
   const { deps } = pairedStubs()
   const ws = await resolveWorkspace(deps.host)

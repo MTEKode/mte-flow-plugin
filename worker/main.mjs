@@ -53,7 +53,7 @@ export default async function activate(orca) {
     call: (method, params) => orca.host.call(method, params),
     lastContext: () => lastContext,
     // a focused workspace that is not on this machine is looked up on the paired Orca servers
-    findRemote: (ctx) => findRemoteWorkspace(deps, ctx),
+    findRemote: (ctx, opts) => findRemoteWorkspace(deps, ctx, opts),
     settings: async () =>
       Object.fromEntries(await Promise.all(SETTING_KEYS.map(async (k) => [k, await orca.settings.get(k)])))
   }
