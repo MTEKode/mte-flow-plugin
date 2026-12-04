@@ -444,8 +444,8 @@ test('checkMte: a non-zero --version exit is unusable, with the stderr first lin
 })
 
 test('AC3: checkMte reports the detected version and drift below REQUIRED', async () => {
-  const newer = await checkMte({ exec: async () => ({ code: 0, stdout: '0.9.1\n', stderr: '' }) }, { mteBin: 'mte' })
-  assert.deepEqual(newer, { missing: false, version: '0.9.1', required: REQUIRED_MTE_VERSION, drift: false })
+  const newer = await checkMte({ exec: async () => ({ code: 0, stdout: '99.0.0\n', stderr: '' }) }, { mteBin: 'mte' })
+  assert.deepEqual(newer, { missing: false, version: '99.0.0', required: REQUIRED_MTE_VERSION, drift: false })
   const older = await checkMte({ exec: async () => ({ code: 0, stdout: 'mte 0.7.0', stderr: '' }) }, { mteBin: 'mte' })
   assert.deepEqual([older.version, older.drift], ['0.7.0', true])
 })
