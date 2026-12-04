@@ -5,7 +5,7 @@
 `mte` now serves one MCP server, `mte mcp` (`mte memory` still starts it), built on `@modelcontextprotocol/server` 2.4.0.
 
 - **First runtime dependency:** the package had none before. The dev path needs `npm install` in `packages/mte`.
-- **Tools per role:** the planner lists the nine memory tools plus `set_phase`, `reopen_brainstorming`, `dispatch_worker`, `message_worker` and `answer_worker`. A worker worktree lists only the worker tools. The listing is fixed at startup and every call is checked again against the caller's role.
+- **Tools per role:** the planner lists the nine memory tools plus `set_phase`, `reopen_brainstorming`, `dispatch_worker`, `message_worker` and `answer_worker`. A coder's child worktree lists only the worker tools; any other worktree lists every tool. Every call is checked against the caller's role, so a tool outside it is refused.
 
 ## Breaking for existing setups
 
@@ -37,11 +37,14 @@ The memory database now lives at `<main repo>/.local/mte/memory.db` and is ignor
 
 `mte models` prints the ids of `~/.mte/models.json`. The panel runs it in an Orca terminal on the other machine, so the model list reflects the host where the run happens. This needs mte >= 0.9.0 there. A New workspace on a paired server with no workspace yet still shows the built-in list.
 
-## Not verified in this release
+## Verified live, and not
 
-- The full end-to-end run with real models was not executed on this branch.
-- The shape of `orca orchestration worker-start --json` was not observed live; the dispatch id is read from three candidate fields.
-- Whether Claude asks to approve the project MCP server inside a worker. `mte install --worker` pre-approves it through `enabledMcpjsonServers` in `.claude/settings.local.json`.
+One real end-to-end run passed on a fixture repo: the eight phases through `set_phase`, a real coder and validator dispatch (dispatch id read from Orca's receipt), `finish`, a stored `report_verdict`, the memory database in `.local/mte/` and the draft PR.
+
+Not exercised live yet:
+
+- `ask_planner`, `request_qa`, `message_worker`, `answer_worker` and `reopen_brainstorming` (covered by tests against a fake Orca only).
+- The remote model list from a second machine.
 - Whether `antigravity` loads `.mcp.json`.
 
 Version sites are aligned at **0.9.0**.
