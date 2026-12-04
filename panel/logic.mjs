@@ -371,7 +371,8 @@ export function runTarget({ newWorkspace, repos = [], repoKey, workspace }) {
   if (newWorkspace) {
     const r = repos.find((x) => x.key === repoKey)
     if (r && (r.env || (r.hostId && r.hostId !== 'local'))) {
-      const worktree = r.hostId && r.hostId !== 'local' ? `path:${r.path}` : null
+      // the repo's own checkout is a workspace there: it lets Orca open the terminal that lists that machine's models
+      const worktree = r.path ? `path:${r.path}` : null
       return { env: r.env ?? null, worktree, label: r.host, key: `${r.env ?? 'local'}|${worktree ?? ''}` }
     }
     return { env: null, worktree: null, label: 'this machine', key: 'local|' }

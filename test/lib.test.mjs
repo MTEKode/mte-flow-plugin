@@ -623,9 +623,9 @@ test('setup runs once per mte version; force (Repair setup) runs it again', asyn
 })
 
 test('AC3: a skipped setup reports the detected version (newer manual installs included)', async () => {
-  const { deps, calls } = setupStubs({ mte: '0.9.0', storage: new Map([[`setup:${REQUIRED_MTE_VERSION}`, { at: 'x' }]]) })
+  const { deps, calls } = setupStubs({ mte: REQUIRED_MTE_VERSION, storage: new Map([[`setup:${REQUIRED_MTE_VERSION}`, { at: 'x' }]]) })
   const res = await ensureSetup(deps)
-  assert.deepEqual([res.ok, res.skipped, res.version], [true, true, '0.9.0'])
+  assert.deepEqual([res.ok, res.skipped, res.version], [true, true, REQUIRED_MTE_VERSION])
   assert.equal(calls.length, 1, 'read-only --version probe only')
 })
 

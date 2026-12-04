@@ -322,7 +322,7 @@ test('agents and models come from where the run happens: the picked repo host, e
     { key: 'local|s', env: null, hostId: 'ssh:box', path: '/home/u/api', host: 'box' },
     { key: 'env-1|w', env: 'env-1', hostId: 'local', path: 'C:\\code\\x', host: 'MAC' }
   ]
-  assert.deepEqual(runTarget({ newWorkspace: true, repos, repoKey: 'env-1|w' }), { env: 'env-1', worktree: null, label: 'MAC', key: 'env-1|' })
+  assert.deepEqual(runTarget({ newWorkspace: true, repos, repoKey: 'env-1|w' }), { env: 'env-1', worktree: 'path:C:\\code\\x', label: 'MAC', key: 'env-1|path:C:\\code\\x' })
   assert.deepEqual(runTarget({ newWorkspace: true, repos, repoKey: 'local|s' }), { env: null, worktree: 'path:/home/u/api', label: 'box', key: 'local|path:/home/u/api' })
   assert.equal(runTarget({ newWorkspace: true, repos, repoKey: 'local|a' }).key, 'local|')
   assert.deepEqual(runTarget({ newWorkspace: false, workspace: { id: 'r::/wt', env: 'env-1', host: 'MAC' } }), { env: 'env-1', worktree: 'r::/wt', label: 'MAC', key: 'env-1|r::/wt' })
