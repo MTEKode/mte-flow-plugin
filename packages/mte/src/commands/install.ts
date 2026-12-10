@@ -156,12 +156,13 @@ function installUserSkill(home: string, dir: string): boolean {
 const EXPLORER_AGENT = '.claude/agents/mte-explorer.md'
 
 /** Writes the explorer subagent; a file at that path without our marker is the user's and stays untouched. */
-function installExplorerAgent(ws: string, lines: string[], worker: boolean): void {
+function installExplorerAgent(ws: string, lines: string[], worker: boolean, model?: string): void {
   const path = join(ws, EXPLORER_AGENT)
   if (existsSync(path) && !readFileSync(path, 'utf8').includes(MARKER)) {
     return
   }
-  const content = asset('agents/mte-explorer.md')
+  // the asset's `model: sonnet` is the default; `--explorer-model` swaps it
+  const content = asset('agents/mte-explorer.md').replace(/^model: .*$/m, (line) => (model ? `model: ${model}` : line))
   if (worker && trackedVeto(ws, EXPLORER_AGENT, lines)(content)) {
     return
   }
@@ -189,7 +190,7 @@ function ensureHook(list: unknown[], entry: { matcher?: string; hooks: { command
   }
 }
 
-type InstallOptions = { worker?: boolean; plannerWorktree?: string }
+type InstallOptions = { worker?: boolean; plannerWorktree?: string; explorerModel?: string }
 
 const isTracked = (ws: string, rel: string): boolean => spawnSync('git', ['ls-files', '--error-unmatch', rel], { cwd: ws, stdio: 'ignore' }).status === 0
 
@@ -209,12 +210,12 @@ function trackedVeto(ws: string, rel: string, lines: string[]): (next: string) =
   }
 }
 
-function installClaude(ws: string, lines: string[], worker: boolean): void {
+function installClaude(ws: string, lines: string[], worker: boolean, explorerModel?: string): void {
   // opencode support retired: drop stale generated copies from `.agents/skills`, never write there.
   removeGeneratedSkill(ws, '.agents/skills', 'mte')
   removeGeneratedSkill(ws, '.agents/skills', SKILL_DIR)
   installSkill(ws, '.claude/skills')
-  installExplorerAgent(ws, lines, worker)
+  installExplorerAgent(ws, lines, worker, explorerModel)
   const settingsPath = join(ws, '.claude', 'settings.json')
   const veto = (rel: string) => (worker ? trackedVeto(ws, rel, lines) : undefined)
   mergeJson(settingsPath, (doc) => {
@@ -287,7 +288,7 @@ function addExcludes(ws: string, entries: readonly string[]): void {
 export function installWorkspace(ws: string, opts: InstallOptions = {}): string[] {
   const lines: string[] = []
   const worker = opts.worker === true
-  installClaude(ws, lines, worker)
+  installClaude(ws, lines, worker, opts.explorerModel)
   if (worker) {
     writeWorkerMarker(ws, opts.plannerWorktree ?? ws)
     addExcludes(ws, WORKER_EXCLUDES)
@@ -336,9 +337,15 @@ export const installCommand: Command = ({ flags, cwd }) => {
   if (planner !== undefined && (typeof planner !== 'string' || planner === '' || !worker)) {
     return usageError('mte install: --planner-worktree <path> needs a path and --worker')
   }
+  const explorerModel = flags.get('explorer-model')
+  // trust boundary: the id lands in a YAML frontmatter line
+  if (explorerModel !== undefined && (typeof explorerModel !== 'string' || !/^[\w.:@/[\]-]+$/.test(explorerModel))) {
+    return usageError('mte install: --explorer-model <id> needs a plain model id')
+  }
   try {
     const lines = installWorkspace(root, {
       worker,
+      ...(typeof explorerModel === 'string' ? { explorerModel } : {}),
       ...(typeof planner === 'string' ? { plannerWorktree: resolve(cwd, planner) } : {})
     })
     for (const line of lines) {

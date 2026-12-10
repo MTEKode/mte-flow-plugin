@@ -35,7 +35,7 @@ import {
 
 const POLL_MS = 15_000
 let timer
-const SETTING_KEYS = ['plannerAgent', 'plannerModel', 'plannerSurface', 'plannerEffort', 'workerAgent', 'workerModel', 'workerEffort', 'qaAgent', 'qaModel', 'qaEffort', 'mteBin']
+const SETTING_KEYS = ['plannerAgent', 'plannerModel', 'plannerSurface', 'plannerEffort', 'workerAgent', 'workerModel', 'workerEffort', 'qaAgent', 'qaModel', 'qaEffort', 'explorerModel', 'mteBin']
 const CHOICE_KEYS = SETTING_KEYS.slice(0, -1)
 let searchSeq = 0
 

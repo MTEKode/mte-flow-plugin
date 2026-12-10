@@ -10,7 +10,7 @@ const el = (tag, props = {}, ...kids) => {
 }
 
 // links are the run's own: only what the person adds here, attached to the run's workspace at Start
-const st = { snap: null, harnesses: [], harnessError: null, models: {}, planner: null, worker: null, qa: null, links: [], busy: null, notice: null, claimedBy: null, prefilled: false, repoKey: '' }
+const st = { snap: null, harnesses: [], harnessError: null, models: {}, planner: null, worker: null, qa: null, explorer: '', links: [], busy: null, notice: null, claimedBy: null, prefilled: false, repoKey: '' }
 
 // ---- harness / model / effort selectors (harness, surface and effort are native selects; the model list is searchable) ----
 const opt = (value, ...kids) => el('option', { value }, ...kids)
@@ -185,7 +185,7 @@ function chooser(field, key, title, withSurface) {
     effort.disabled = !c.model
     effort.title = c.model ? '' : 'Pick a model first: an effort is only sent together with a model.'
   }
-  harness.onchange = () => { Object.assign(st[key], { agent: harness.value, model: '', effort: '' }); draw() }
+  harness.onchange = () => { Object.assign(st[key], { agent: harness.value, model: '', effort: '' }); drawChoosers() }
   surface.onchange = () => { st[key].surface = surface.value }
   effort.onchange = () => { st[key].effort = effort.value }
   return { draw }
@@ -193,7 +193,14 @@ function chooser(field, key, title, withSurface) {
 
 const repoPick = repoPicker($('ws-repo'), { rows: () => st.snap?.repos ?? [], get: () => st.repoKey, set: (k) => { st.repoKey = k; render() } })
 const choosers = [chooser($('f-planner'), 'planner', 'Orchestrator', true), chooser($('f-worker'), 'worker', 'Coder', false), chooser($('f-qa'), 'qa', 'QA', false)]
-const drawChoosers = () => choosers.forEach((c) => c.draw())
+// the explorers are Claude Code subagents of the orchestrator: a model only, and only when Claude orchestrates
+const explorerPick = modelPicker($('f-explorer'), 'Explorer', { rows: () => modelRows(st.models.claude ?? { models: [] }, st.explorer).map(([v, l]) => [v, v ? l : 'Sonnet (default)']), get: () => st.explorer, set: (v) => { st.explorer = v; explorerPick.label() } })
+$('f-explorer').append(explorerPick.btn)
+const drawChoosers = () => {
+  choosers.forEach((c) => c.draw())
+  explorerPick.label()
+  $('f-explorer').hidden = st.planner?.agent !== 'claude'
+}
 
 const goal = $('goal')
 
@@ -308,7 +315,7 @@ async function act(name, run, success) {
   void load()
 }
 const startRun = (replace = false) =>
-  act('start', () => req('run.start', { goal: goal.value, plannerAgent: st.planner.agent, plannerModel: st.planner.model || '', plannerSurface: st.planner.surface, plannerEffort: st.planner.effort || '', workerAgent: st.worker.agent, workerModel: st.worker.model || '', workerEffort: st.worker.effort || '', qaAgent: st.qa.agent, qaModel: st.qa.model || '', qaEffort: st.qa.effort || '', links: st.links.map((l) => l.ref), replace, newWorkspace: $('new-ws').checked, repoKey: st.repoKey, workspaceName: $('ws-name').value, baseBranch: $('ws-base').value }),
+  act('start', () => req('run.start', { goal: goal.value, plannerAgent: st.planner.agent, plannerModel: st.planner.model || '', plannerSurface: st.planner.surface, plannerEffort: st.planner.effort || '', workerAgent: st.worker.agent, workerModel: st.worker.model || '', workerEffort: st.worker.effort || '', qaAgent: st.qa.agent, qaModel: st.qa.model || '', qaEffort: st.qa.effort || '', explorerModel: st.explorer || '', links: st.links.map((l) => l.ref), replace, newWorkspace: $('new-ws').checked, repoKey: st.repoKey, workspaceName: $('ws-name').value, baseBranch: $('ws-base').value }),
     (r) => { st.links = []; return startNote(r) })
 $('start').onclick = () => startRun(false)
 // the name/base inputs only exist for a new-workspace start
@@ -332,6 +339,7 @@ async function load() {
       st.planner = { agent: s.plannerAgent, surface: s.plannerSurface, model: s.plannerModel, effort: s.plannerEffort }
       st.worker = { agent: s.workerAgent, model: s.workerModel, effort: s.workerEffort }
       st.qa = { agent: s.qaAgent, model: s.qaModel, effort: s.qaEffort }
+      st.explorer = s.explorerModel
       drawChoosers()
     }
   } catch (e) {

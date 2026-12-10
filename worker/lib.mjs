@@ -11,7 +11,7 @@ import { createWorkspaceArgs, goalSlug, parseRef } from '../panel/logic.mjs'
 export const PROMPT_MAX = 4000
 export const TRUNCATION_MARKER = '\n[goal truncated]'
 /** The mte CLI version this plugin release is built for; the setup installs it when `mte` is missing or older. */
-export const REQUIRED_MTE_VERSION = '0.9.5'
+export const REQUIRED_MTE_VERSION = '0.9.6'
 export const MIN_NODE_MAJOR = 24
 export const tarballUrl = (version) =>
   `https://github.com/MTEKode/mte-flow-plugin/releases/download/mte-v${version}/mtekode-mte-${version}.tgz`
@@ -171,6 +171,7 @@ export async function readSettings(host) {
     qaAgent: str(raw.qaAgent, 'claude'),
     qaModel: str(raw.qaModel),
     qaEffort: str(raw.qaEffort),
+    explorerModel: str(raw.explorerModel),
     mteBin: str(raw.mteBin, 'mte')
   }
 }
@@ -280,9 +281,9 @@ async function runMte(deps, settings, stage, args, cwd) {
   return null
 }
 
-/** Wires the Claude skill, hook and memory MCP; install is idempotent. */
-export function installArgs() {
-  return ['install']
+/** Wires the Claude skill, hook and memory MCP; install is idempotent. A picked explorer model replaces the subagent's default (sonnet). */
+export function installArgs(settings) {
+  return ['install', ...(settings?.explorerModel ? ['--explorer-model', settings.explorerModel] : [])]
 }
 
 /** `mte pin set` argv for one worker role (`coder` reads the worker* settings, `qa` the qa* ones); null without a model. */
@@ -315,7 +316,7 @@ async function applyPins(deps, settings, cwd) {
   return { pinned }
 }
 
-const CHOICE_SETTINGS = ['plannerAgent', 'plannerModel', 'plannerSurface', 'plannerEffort', 'workerAgent', 'workerModel', 'workerEffort', 'qaAgent', 'qaModel', 'qaEffort']
+const CHOICE_SETTINGS = ['plannerAgent', 'plannerModel', 'plannerSurface', 'plannerEffort', 'workerAgent', 'workerModel', 'workerEffort', 'qaAgent', 'qaModel', 'qaEffort', 'explorerModel']
 
 /** The run's links: each ref parsed (trust boundary: the panel's text is re-parsed here), or an error naming the bad one. */
 /** A goal written from the run's links when the person wrote none: the planner reads each linked item. */
@@ -378,7 +379,7 @@ export async function installInWorkspace(deps) {
   if (refused) {
     return refused
   }
-  const err = await runMte(deps, settings, 'install', installArgs(), ws.path)
+  const err = await runMte(deps, settings, 'install', installArgs(settings), ws.path)
   return err ?? { ok: true, workspace: ws }
 }
 
@@ -492,7 +493,7 @@ export async function startRun(deps, input = {}) {
       claim: { holder, claimedAt: existing.claim.claimedAt ?? '' }
     }
   }
-  const installErr = await runMte(deps, settings, 'install', installArgs(), ws.path)
+  const installErr = await runMte(deps, settings, 'install', installArgs(settings), ws.path)
   if (installErr) {
     return installErr
   }
@@ -731,7 +732,7 @@ async function startRunInNewWorkspace(deps, settings, ws, input, links) {
   }
   let pinned = false
   if (!repo || isLocalRepo(repo)) {
-    const installErr = await runMte(deps, settings, 'install', installArgs(), target.path)
+    const installErr = await runMte(deps, settings, 'install', installArgs(settings), target.path)
     if (installErr) {
       return fail('install', installErr.error.code, createdNote(installErr.error.message))
     }
@@ -779,7 +780,7 @@ const SETUP_FAILED = 'MTE_SETUP_FAILED'
 export function remoteSetupLine(settings, { npm = true } = {}) {
   const steps = [
     ...(npm ? [['npm', 'i', '-g', tarballUrl(REQUIRED_MTE_VERSION)]] : []),
-    ['mte', 'install'],
+    ['mte', ...installArgs(settings)],
     ['mte', 'install', '--user'],
     ...['coder', 'qa'].map((role) => pinArgs(settings, role)).filter(Boolean).map((a) => ['mte', ...a])
   ]

@@ -22,8 +22,8 @@ function workspace(name: string): string {
   return ws
 }
 
-function install(ws: string) {
-  return spawnSync(process.execPath, [CLI, 'install', '--workspace', ws], { cwd: root, encoding: 'utf8' })
+function install(ws: string, ...extra: string[]) {
+  return spawnSync(process.execPath, [CLI, 'install', '--workspace', ws, ...extra], { cwd: root, encoding: 'utf8' })
 }
 
 const readJson = (path: string): Record<string, any> => JSON.parse(readFileSync(path, 'utf8'))
@@ -188,6 +188,16 @@ describe('mte install explorer subagent', () => {
     expect(install(ws).status).toBe(0)
     expect(readFileSync(agentPath(ws), 'utf8')).toBe(text)
     expect(statSync(agentPath(ws)).mtimeMs).toBe(mtime)
+  })
+
+  it('--explorer-model sets the subagent model; a plain install restores sonnet; a non-plain id is refused', () => {
+    const ws = workspace('agent-model')
+    expect(install(ws, '--explorer-model', 'claude-opus-5-5').status).toBe(0)
+    expect(readFileSync(agentPath(ws), 'utf8')).toContain('\nmodel: claude-opus-5-5\n')
+    expect(install(ws, '--explorer-model', 'x\ntools: Write').status).not.toBe(0)
+    expect(readFileSync(agentPath(ws), 'utf8')).toContain('\nmodel: claude-opus-5-5\n')
+    expect(install(ws).status).toBe(0)
+    expect(readFileSync(agentPath(ws), 'utf8')).toContain('\nmodel: sonnet\n')
   })
 
   it('leaves a foreign file at that path untouched', () => {

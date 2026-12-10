@@ -24,6 +24,7 @@ import {
   shadowedMessage,
   updateShadowingMte,
   repoOfWorkspace,
+  installArgs,
   withGoalLinks,
   listRepos,
   goalFromLinks,
@@ -1072,6 +1073,12 @@ test('new workspace needs a repo, not a focused workspace: the picked repo is us
   assert.equal((await startRun(newWsStubs({ ws: null }).deps, { goal: 'x', newWorkspace: true, repoId: 'f-1' })).error.code, 'bad_repo') // folders are not git repos
   assert.equal((await startRun(newWsStubs({ ws: null }).deps, { goal: 'x', newWorkspace: true })).error.code, 'no_repo')
   assert.equal((await startRun(newWsStubs({ ws: null }).deps, { goal: 'x' })).error.code, 'no_workspace') // toggle off still needs focus
+})
+
+test('a picked explorer model reaches mte install, here and in the remote setup line', () => {
+  assert.deepEqual(installArgs({}), ['install'])
+  assert.deepEqual(installArgs({ explorerModel: 'claude-opus-5-5' }), ['install', '--explorer-model', 'claude-opus-5-5'])
+  assert.match(remoteSetupLine({ explorerModel: 'claude-opus-5-5' }), /mte install --explorer-model claude-opus-5-5/)
 })
 
 test('the repo picker defaults to the focused workspace repo', () => {

@@ -57,7 +57,7 @@ Usage:
   mte phase show [--json] [--workspace <path>] | mte phase --claude-hook   the run's current phase (recorded by the Claude Stop hook)
   mte status [--json] [--workspace <path>]                                planner claim, worker pins, run phase and run id (always exit 0)
   mte worker-stop --claude-hook                                           Stop hook: blocks a worker once before it calls finish / report_verdict
-  mte install [--workspace <path>]                                        wire skill, Claude hook and memory MCP
+  mte install [--workspace <path>] [--explorer-model <id>]                wire skill, Claude hook and memory MCP (explorer subagent model: sonnet)
   mte install --worker --planner-worktree <path> [--workspace <path>]     install into a coder's child worktree (no tracked files touched)
   mte install --user                                                      install the mte-flow skill in ~/.claude/skills
   mte --version | mte help

@@ -3,7 +3,7 @@
   "execution": "trusted-worker",
   "id": "mte-flow",
   "name": "MTE Flow",
-  "version": "0.9.5",
+  "version": "0.9.6",
   "description": "Start and watch MTE Flow runs on stock Orca: install MTE in a workspace, pin the worker agent, launch the planner and follow runs and workers.",
   "engines": {
     "orca": ">=1.4.248"
@@ -123,6 +123,14 @@
         "description": "Reasoning effort for the pinned QA worker.",
         "type": "string",
         "placeholder": "e.g. high (optional)",
+        "default": ""
+      },
+      {
+        "key": "explorerModel",
+        "title": "Explorer model",
+        "description": "Model of the explorer subagents a Claude orchestrator starts in phase 1 (`mte install --explorer-model`). Leave empty for Sonnet.",
+        "type": "string",
+        "placeholder": "sonnet",
         "default": ""
       },
       {
