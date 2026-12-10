@@ -11,7 +11,7 @@ import { createWorkspaceArgs, goalSlug, parseRef } from '../panel/logic.mjs'
 export const PROMPT_MAX = 4000
 export const TRUNCATION_MARKER = '\n[goal truncated]'
 /** The mte CLI version this plugin release is built for; the setup installs it when `mte` is missing or older. */
-export const REQUIRED_MTE_VERSION = '0.9.4'
+export const REQUIRED_MTE_VERSION = '0.9.5'
 export const MIN_NODE_MAJOR = 24
 export const tarballUrl = (version) =>
   `https://github.com/MTEKode/mte-flow-plugin/releases/download/mte-v${version}/mtekode-mte-${version}.tgz`
@@ -220,7 +220,7 @@ export async function listWorkspaceOptions(deps) {
       const host = e.name || e.id
       return rows.map((w) => {
         const name = w.displayName ?? w.name ?? String(w.path ?? '').split(/[\\/]/).pop()
-        return { key: `${e.id}|${w.id}`, label: `${name} · ${w.path} (on ${host})`, ws: { id: w.id, name, path: w.path, branch: stripRef(w.branch), env: e.id, host, selector: w.id } }
+        return { key: `${e.id}|${w.id}`, label: `${name} · ${w.path} (on ${host})`, ws: { id: w.id, name, path: w.path, branch: stripRef(w.branch), env: e.id, host, selector: w.id, repoId: w.repoId ?? null } }
       })
     })
   )
@@ -241,7 +241,7 @@ export async function findRemoteWorkspace(deps, ctx, { exact = false } = {}) {
       rows.find((w) => instance && (w.instanceId === instance || w.identity?.instanceId === instance)) ??
       (exact ? undefined : rows.find((w) => (w.displayName ?? w.name) === ctx.displayName && stripRef(w.branch) === stripRef(ctx.branch)))
     if (hit) {
-      return { id: hit.id, name: hit.displayName ?? ctx.displayName, path: hit.path, branch: stripRef(hit.branch), env: e.id, host: e.name || e.id, selector: hit.id }
+      return { id: hit.id, name: hit.displayName ?? ctx.displayName, path: hit.path, branch: stripRef(hit.branch), env: e.id, host: e.name || e.id, selector: hit.id, repoId: hit.repoId ?? null }
     }
   }
   return null
@@ -643,13 +643,17 @@ export async function listRepos(deps) {
 /** True when work for this picker entry runs on this machine (so `mte` can be run here directly). */
 export const isLocalRepo = (repo) => !repo.env && (repo.hostId ?? 'local') === 'local'
 
-/** The picker entry a focused (local) workspace belongs to: Orca ids are `<repoId>::<path>`; the path prefix is the fallback. */
+/**
+ * The picker entry the focused workspace belongs to, on the workspace's own machine (a paired server's workspace
+ * never picks a same-named local repo): Orca ids are `<repoId>::<path>`; the path prefix is the fallback.
+ */
 export function repoOfWorkspace(repos, ws) {
   if (!ws) {
     return null
   }
-  const local = repos.filter(isLocalRepo)
-  return local.find((r) => r.repoId && String(ws.id ?? '').startsWith(`${r.repoId}::`)) ?? local.find((r) => ws.path === r.path || String(ws.path ?? '').startsWith(`${r.path}/`)) ?? null
+  const same = repos.filter((r) => (ws.env ? r.env === ws.env : !r.env && (r.hostId ?? 'local') === (ws.hostId ?? 'local')))
+  const under = (r) => r.path && (ws.path === r.path || /^[\\/]/.test(String(ws.path ?? '').slice(r.path.length)) && String(ws.path).startsWith(r.path))
+  return same.find((r) => r.repoId && (ws.repoId === r.repoId || String(ws.id ?? '').startsWith(`${r.repoId}::`))) ?? same.find(under) ?? null
 }
 
 /** `worktree show`'s row for the focused workspace: the repo id (`worktree create --repo` needs it; path: only resolves main checkouts, live-probed). */
@@ -675,6 +679,13 @@ async function startRunInNewWorkspace(deps, settings, ws, input, links) {
     repo = (await listRepos(deps)).find((r) => r.key === key || (r.repoId && `local|${r.repoId}` === key && isLocalRepo(r))) ?? null
     if (!repo) {
       return fail('input', 'bad_repo', 'Pick the repo for the new workspace from the list.')
+    }
+    repoId = repo.repoId
+  } else if (ws?.env) {
+    // no repo picked: the new workspace goes where the focused one lives, never to this machine
+    repo = repoOfWorkspace(await listRepos(deps), ws)
+    if (!repo) {
+      return fail('input', 'no_repo', `Pick the repo for the new workspace on ${ws.host}.`)
     }
     repoId = repo.repoId
   } else {

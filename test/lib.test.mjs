@@ -1079,6 +1079,11 @@ test('the repo picker defaults to the focused workspace repo', () => {
   assert.equal(repoOfWorkspace(repos, { id: 'r-2::/wt/x', path: '/wt/x' })?.key, 'local|r-2')
   assert.equal(repoOfWorkspace(repos, { id: 'wt-9', path: '/code/a/sub' })?.key, 'local|r-1')
   assert.equal(repoOfWorkspace(repos, null), null)
+  // a paired server's workspace picks that server's repo, never the same repo on this machine
+  assert.equal(repoOfWorkspace(repos, { id: 'wt-1', path: '/elsewhere', env: 'env-1', repoId: 'r-2' })?.key, 'env-1|s-9')
+  assert.equal(repoOfWorkspace(repos, { id: 'wt-1', path: '/code/b/wt', env: 'env-1' })?.key, 'env-1|s-9')
+  assert.equal(repoOfWorkspace(repos, { id: 'wt-1', path: '/code/bb', env: 'env-1' }), null)
+  assert.equal(repoOfWorkspace(repos, { id: 'wt-1', path: '/code/b', env: 'env-2' }), null)
 })
 
 test('a ticket URL in the goal is linked too; orca\'s JSON error reason reaches the person', async () => {
