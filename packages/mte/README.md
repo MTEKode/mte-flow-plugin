@@ -5,7 +5,7 @@ MTE Flow engine (bin `mte`): tool-engine MCP server (`mte mcp`), check runner, d
 Install from the GitHub release tarball (not published to the npm registry):
 
 ```sh
-npm i -g https://github.com/MTEKode/mte-flow-plugin/releases/download/mte-v0.9.3/mtekode-mte-0.9.3.tgz
+npm i -g https://github.com/MTEKode/mte-flow-plugin/releases/download/mte-v0.9.4/mtekode-mte-0.9.4.tgz
 ```
 
-From a checkout: `cd packages/mte && npm install && npm run build && npm link`. Commands: `mcp` (alias `memory`), `check`, `deploy-check`, `guard`, `dispatch`, `pin`, `planner`, `phase`, `status`, `models`, `worker-stop`, `install`. See the repository README for details.
+From a checkout: `cd packages/mte && npm install && npm run build && npm link`. Commands: `mcp` (alias `memory`), `check`, `deploy-check`, `guard`, `dispatch`, `pin`, `planner`, `phase`, `status`, `worker-stop`, `install`. See the repository README for details.

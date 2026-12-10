@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { readFile } from 'node:fs/promises'
-import { claimCallout, createSearcher, createWorkspaceArgs, filterRows, fitSelection, goalSlug, groupRows, iconFor, addLink, listHints, listKey, modelRows, moveIndex, mteDriftHint, mteRow, originIcon, parseRef, startNote, phaseText, attentionRow, filterRepos, groupRepos, osOf, linkSource, exactLink, withExact, runTarget } from '../panel/logic.mjs'
+import { claimCallout, createSearcher, createWorkspaceArgs, filterRows, fitSelection, effortsOf, goalSlug, iconFor, addLink, listHints, listKey, modelRows, moveIndex, mteDriftHint, mteRow, parseRef, startNote, phaseText, attentionRow, filterRepos, groupRepos, osOf, linkSource, exactLink, withExact, runTarget } from '../panel/logic.mjs'
 
 test('model rows: default first, labels when the CLI gives them, an unlisted current model stays', () => {
   const info = { models: [{ id: 'gemini-x-high', label: 'Gemini X (High)' }, { id: 'p/m' }] }
@@ -9,35 +9,22 @@ test('model rows: default first, labels when the CLI gives them, an unlisted cur
   assert.deepEqual(modelRows(info, 'typed/id').at(-1), ['typed/id', 'typed/id'])
 })
 
-test('model rows are grouped by origin (the provider prefix); unprefixed rows stay on top, ungrouped', () => {
-  const rows = [['', 'Default model'], ['bailian-token-plan-personal/glm-5.3', 'bailian-token-plan-personal/glm-5.3'], ['alibaba-coder-plan/kimi-k2.5', 'alibaba-coder-plan/kimi-k2.5'], ['bailian-token-plan-personal/glm-5.4', 'bailian-token-plan-personal/glm-5.4'], ['nvidia/meta/llama', 'nvidia/meta/llama']]
-  assert.deepEqual(groupRows(rows), [
-    { origin: null, rows: [['', 'Default model']] },
-    { origin: 'bailian-token-plan-personal', rows: [['bailian-token-plan-personal/glm-5.3', 'bailian-token-plan-personal/glm-5.3'], ['bailian-token-plan-personal/glm-5.4', 'bailian-token-plan-personal/glm-5.4']] },
-    { origin: 'alibaba-coder-plan', rows: [['alibaba-coder-plan/kimi-k2.5', 'alibaba-coder-plan/kimi-k2.5']] },
-    { origin: 'nvidia', rows: [['nvidia/meta/llama', 'nvidia/meta/llama']] }
-  ])
-  assert.deepEqual(groupRows([['', 'Default model'], ['sonnet', 'sonnet']]), [{ origin: null, rows: [['', 'Default model'], ['sonnet', 'sonnet']] }])
+test('model search ANDs the words over id and label', () => {
+  const rows = [['', 'Default model'], ['claude-opus-5-5', 'Opus 5.5'], ['gemini-4-neon', 'Gemini 4 Neon']]
+  assert.deepEqual(filterRows(rows, 'OPUS claude').map((r) => r[0]), ['claude-opus-5-5'])
+  assert.deepEqual(filterRows(rows, 'neon gemini').map((r) => r[0]), ['gemini-4-neon'])
+  assert.equal(filterRows(rows, '  ').length, 3)
 })
 
-test('model search ANDs the words over id and label; origins map to a shipped icon or none', async () => {
-  const rows = [['', 'Default model'], ['bailian-token-plan-personal/glm-5.3', 'bailian-token-plan-personal/glm-5.3'], ['gemini-4-neon-high', 'Gemini 4 Neon (High)'], ['alibaba-coder-plan/glm-5', 'alibaba-coder-plan/glm-5']]
-  assert.deepEqual(filterRows(rows, 'GLM bailian').map((r) => r[0]), ['bailian-token-plan-personal/glm-5.3'])
-  assert.deepEqual(filterRows(rows, 'neon (high)').map((r) => r[0]), ['gemini-4-neon-high'])
-  assert.equal(filterRows(rows, '  ').length, 4)
-  for (const origin of ['alibaba-coder-plan', 'bailian-token-plan-personal', 'claude-code', 'nvidia']) {
-    assert.ok((await readFile(new URL(`../panel/${originIcon(origin)}`, import.meta.url))).length > 0, origin)
-  }
-  assert.equal(originIcon('bailian-token-plan-personal'), 'icons/alibaba.png')
-  assert.equal(originIcon('swiftlm'), null)
-})
-
-test('selection is fitted to the harness: effort only with a model it supports', () => {
-  const claude = { efforts: ['low', 'high'] }
-  assert.deepEqual(fitSelection({ agent: 'claude', model: 'sonnet', effort: 'high' }, claude), { agent: 'claude', model: 'sonnet', effort: 'high' })
-  assert.equal(fitSelection({ model: '', effort: 'high' }, claude).effort, '')
-  assert.equal(fitSelection({ model: 'sonnet', effort: 'max' }, claude).effort, '')
-  assert.deepEqual(fitSelection({ model: 'p/m', effort: 'high' }, { efforts: [] }), { model: 'p/m', effort: '' })
+test('selection is fitted to the picked model: an effort only when Orca lists it for that model', () => {
+  const info = { models: [{ id: 'sonnet', efforts: ['low', 'high'] }, { id: 'plain', efforts: [] }] }
+  assert.deepEqual(effortsOf(info, 'sonnet'), ['low', 'high'])
+  assert.deepEqual(effortsOf(undefined, 'sonnet'), [])
+  assert.deepEqual(fitSelection({ agent: 'claude', model: 'sonnet', effort: 'high' }, info), { agent: 'claude', model: 'sonnet', effort: 'high' })
+  assert.equal(fitSelection({ model: '', effort: 'high' }, info).effort, '')
+  assert.equal(fitSelection({ model: 'sonnet', effort: 'max' }, info).effort, '')
+  assert.equal(fitSelection({ model: 'plain', effort: 'high' }, info).effort, '')
+  assert.equal(fitSelection({ model: 'typed/id', effort: 'high' }, info).effort, '')
 })
 
 test('every harness icon the panel names ships in panel/icons; unknown gets none', async () => {
@@ -141,7 +128,7 @@ test('AC4: the panel row shows the installed mte version; drift below REQUIRED r
 
 test('AC3: failed harness/model listings become hint lines (goal.search hint pattern)', () => {
   assert.deepEqual(listHints({ harnessError: 'orca CLI missing', models: { antigravity: { error: 'agy: offline' } } }), [
-    'Could not list the installed harnesses (orca CLI missing); claude and antigravity stay selectable.',
+    'Could not list the installed harnesses (orca CLI missing); the current choices stay selectable.',
     'Could not list antigravity models (agy: offline); type a model id instead.'
   ])
   assert.deepEqual(listHints({ harnessError: null, models: { claude: { models: [], error: null } } }), [])

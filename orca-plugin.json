@@ -3,7 +3,7 @@
   "execution": "trusted-worker",
   "id": "mte-flow",
   "name": "MTE Flow",
-  "version": "0.9.3",
+  "version": "0.9.4",
   "description": "Start and watch MTE Flow runs on stock Orca: install MTE in a workspace, pin the worker agent, launch the planner and follow runs and workers.",
   "engines": {
     "orca": ">=1.4.248"
@@ -74,7 +74,7 @@
       {
         "key": "plannerEffort",
         "title": "Planner effort",
-        "description": "Reasoning effort for the planner (claude, antigravity). Needs a planner model.",
+        "description": "Reasoning effort for the planner (one the picked model lists). Needs a planner model.",
         "type": "string",
         "placeholder": "agent default",
         "default": ""
@@ -97,7 +97,7 @@
       {
         "key": "workerEffort",
         "title": "Coder effort",
-        "description": "Reasoning effort for the pinned coder (claude, antigravity).",
+        "description": "Reasoning effort for the pinned coder.",
         "type": "string",
         "placeholder": "e.g. high (optional)",
         "default": ""
@@ -120,7 +120,7 @@
       {
         "key": "qaEffort",
         "title": "QA effort",
-        "description": "Reasoning effort for the pinned QA worker (claude, antigravity).",
+        "description": "Reasoning effort for the pinned QA worker.",
         "type": "string",
         "placeholder": "e.g. high (optional)",
         "default": ""

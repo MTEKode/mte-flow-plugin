@@ -1,5 +1,5 @@
 // MTE Flow panel (html, isolated frame): all data comes from the worker through orca.plugin.request.
-import { addLink, attentionRow, runTarget, exactLink, linkSource, withExact, claimCallout, createSearcher, filterRepos, filterRows, fitSelection, groupRepos, groupRows, osOf, iconFor, listHints, listKey, modelRows, mteDriftHint, mteRow, originIcon, originOf, phaseText, startNote } from './logic.mjs'
+import { addLink, effortsOf, attentionRow, runTarget, exactLink, linkSource, withExact, claimCallout, createSearcher, filterRepos, filterRows, fitSelection, groupRepos, osOf, iconFor, listHints, listKey, modelRows, mteDriftHint, mteRow, phaseText, startNote } from './logic.mjs'
 
 const $ = (id) => document.getElementById(id)
 const req = (name, params = {}) => orca.plugin.request(name, params, { timeoutMs: 120000 })
@@ -17,7 +17,7 @@ const opt = (value, ...kids) => el('option', { value }, ...kids)
 const badge = (src, name) => (src ? el('img', { src, alt: '', width: 16, height: 16 }) : el('span', { className: 'letter', textContent: name[0].toUpperCase(), ariaHidden: 'true' }))
 const harnessIcon = (h) => badge(iconFor(h.id), h.name)
 
-/** Searchable model list: rows grouped under their origin (with its icon); typing an unlisted id offers it as a row. */
+/** Searchable model list; typing an unlisted id offers it as a row. */
 let popSeq = 0
 function modelPicker(field, title, { rows, get, set }) {
   const btn = el('button', { type: 'button', className: 'picker', ariaLabel: `${title} model`, ariaHasPopup: 'listbox' })
@@ -27,8 +27,7 @@ function modelPicker(field, title, { rows, get, set }) {
   const label = () => {
     const cur = get() || ''
     const row = rows().find(([v]) => v === cur) ?? [cur, cur]
-    const origin = originOf(cur)
-    btn.replaceChildren(...(origin ? [badge(originIcon(origin), origin)] : []), el('span', { className: 't', textContent: row[1] }), el('span', { className: 'caret', textContent: '▼', ariaHidden: 'true' }))
+    btn.replaceChildren(el('span', { className: 't', textContent: row[1] }), el('span', { className: 'caret', textContent: '▼', ariaHidden: 'true' }))
   }
   const close = (focus) => { pop?.remove(); pop = null; if (focus) btn.focus() }
   const choose = (value) => { set(value); close(true) }
@@ -42,20 +41,14 @@ function modelPicker(field, title, { rows, get, set }) {
       const q = input.value.trim()
       const hits = filterRows(rows(), q)
       if (q && !/\s/.test(q) && !rows().some(([v]) => v === q)) hits.push([q, `Use “${q}”`])
-      const groups = groupRows(hits)
-      shown = groups.flatMap((g) => g.rows)
+      shown = hits
       active = Math.max(0, Math.min(active, shown.length - 1))
-      let at = 0
       list.replaceChildren(
-        ...groups.flatMap((g) => [
-          ...(g.origin && g.rows.length ? [el('div', { className: 'group' }, badge(originIcon(g.origin), g.origin), el('span', { textContent: g.origin }))] : []),
-          ...g.rows.map(([value, text]) => {
-            const i = at++
-            const row = el('div', { id: `mo-${pid}-${i}`, className: 'opt' + (i === active ? ' active' : ''), role: 'option', ariaSelected: String(value === (get() || '')) }, el('span', { className: 't', textContent: text }))
-            row.onmousedown = (e) => { e.preventDefault(); choose(value) }
-            return row
-          })
-        ]),
+        ...shown.map(([value, text], i) => {
+          const row = el('div', { id: `mo-${pid}-${i}`, className: 'opt' + (i === active ? ' active' : ''), role: 'option', ariaSelected: String(value === (get() || '')) }, el('span', { className: 't', textContent: text }))
+          row.onmousedown = (e) => { e.preventDefault(); choose(value) }
+          return row
+        }),
         ...(shown.length ? [] : [el('div', { className: 'opt muted', textContent: 'No models match.' })])
       )
       input.setAttribute('aria-activedescendant', shown.length ? `mo-${pid}-${active}` : '')
@@ -73,7 +66,7 @@ function modelPicker(field, title, { rows, get, set }) {
     }
     input.onblur = () => setTimeout(() => close(false), 120)
     field.append(pop)
-    active = Math.max(0, groupRows(rows()).flatMap((g) => g.rows).findIndex(([v]) => v === (get() || '')))
+    active = Math.max(0, rows().findIndex(([v]) => v === (get() || '')))
     draw()
     input.focus()
   }
@@ -172,7 +165,7 @@ function chooser(field, key, title, withSurface) {
   const harness = el('select', { ariaLabel: `${title} harness` })
   const surface = el('select', { ariaLabel: `${title} surface`, className: 'fit' }, opt('chat', 'Chat'), opt('terminal', 'Terminal'))
   const effort = el('select', { ariaLabel: `${title} effort`, className: 'fit' })
-  const info = () => st.models[st[key].agent] ?? { models: [], efforts: [] }
+  const info = () => st.models[st[key].agent] ?? { models: [] }
   const model = modelPicker(field, title, { rows: () => modelRows(info(), st[key].model), get: () => st[key].model, set: (v) => { st[key].model = v; draw() } })
   field.append(el('div', { className: 'row' }, harness, ...(withSurface ? [surface] : [])), el('div', { className: 'row' }, model.btn, effort))
 
@@ -180,7 +173,7 @@ function chooser(field, key, title, withSurface) {
     const c = st[key]
     if (!c) return
     if (st.models[c.agent]) Object.assign(c, fitSelection(c, st.models[c.agent]))
-    const { efforts } = info()
+    const efforts = effortsOf(info(), c.model)
     const listed = st.harnesses.some((h) => h.id === c.agent) ? st.harnesses : [{ id: c.agent, name: c.agent }, ...st.harnesses]
     harness.replaceChildren(el('button', {}, el('selectedcontent')), ...listed.map((h) => opt(h.id, harnessIcon(h), el('span', { textContent: h.name }))))
     harness.value = c.agent

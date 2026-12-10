@@ -16,7 +16,6 @@ import {
   pinArgs,
   listHarnesses,
   listModels,
-  parseRemoteModels,
   listOrchestration,
   listOrchestrators,
   listAttention,
@@ -468,13 +467,12 @@ test('AC3: harness.list reports a failed listing instead of swallowing it', asyn
   assert.deepEqual(await harnessList(deps), { harnesses: [{ id: 'claude', name: 'Claude', default: true }], error: null })
 })
 
-test('AC3: a failed models probe surfaces as error', async () => {
-  const { deps } = stubs({ exec: async () => ({ code: 1, stdout: '', stderr: 'agy: account offline\nnoise' }) })
-  const res = await listModels(deps, { agent: 'antigravity' })
+test('a failed model listing surfaces as error; a harness that takes no --model lists none, silently', async () => {
+  const fail = (message) => stubs({ exec: async () => ({ code: 1, stdout: JSON.stringify({ ok: false, error: { code: 'x', message } }), stderr: '' }) }).deps
+  const res = await listModels(fail('provider offline'), { agent: 'antigravity' })
   assert.deepEqual(res.models, [])
-  assert.match(res.error, /account offline/)
-  const enoent = stubs({ exec: async () => { throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' }) } })
-  assert.match((await listModels(enoent.deps, { agent: 'antigravity' })).error, /not on PATH/)
+  assert.match(res.error, /provider offline/)
+  assert.deepEqual(await listModels(fail('Agent devin does not support --model at launch.'), { agent: 'devin' }), { models: [], error: null })
 })
 
 test('AC5: readClaim reports a corrupt claim as an actionable error (T-0004 exit)', async () => {
@@ -684,7 +682,7 @@ test('AC2: launch argv for chat/terminal, with and without model/effort; effort 
   const base = { plannerAgent: 'claude', plannerSurface: 'chat', plannerModel: '', plannerEffort: 'high' }
   assert.deepEqual(launchArgs(ws, base, 'P'), ['agent', 'launch', '--agent', 'claude', '--worktree', 'path:/w', '--surface', 'chat', '--focus', '--prompt', 'P'])
   assert.deepEqual(launchArgs(ws, { ...base, plannerSurface: 'terminal', plannerModel: 'opus' }, 'P'), ['agent', 'launch', '--agent', 'claude', '--worktree', 'path:/w', '--surface', 'terminal', '--focus', '--model', 'opus', '--effort', 'high', '--prompt', 'P'])
-  assert.ok(!launchArgs(ws, { ...base, plannerAgent: 'someday', plannerModel: 'p/m' }, 'P').includes('--effort'))
+  assert.ok(launchArgs(ws, { ...base, plannerAgent: 'someday', plannerModel: 'p/m' }, 'P').includes('--effort'), 'any harness: the panel only offers efforts Orca lists')
 })
 
 test('AC2: start run uses the panel selection, reports a chat->terminal fallback and pins the worker selection', async () => {
@@ -724,42 +722,24 @@ test('AC1: real structured outcome is the chat surface with no fallback; a termi
   assert.deepEqual([fb.surface, fb.fallback], ['terminal', true])
 })
 
-test('AC1: harness.list keeps only claude and antigravity; models.list seeds claude', async () => {
-  const agents = { agents: [{ id: 'claude', name: 'Claude', default: true }, { id: 'aider', name: 'Aider', default: false }, { id: 'antigravity', name: 'Antigravity', default: false }] }
-  const { deps } = stubs({ exec: async (file) => (file === ORCA ? orcaOut(agents) : { code: 0, stdout: '', stderr: '' }) })
-  deps.storage = { get: async () => null, set: async () => undefined }
-  assert.deepEqual(await listHarnesses(deps), [{ id: 'claude', name: 'Claude', default: true }, { id: 'antigravity', name: 'Antigravity', default: false }])
-  const cl = await listModels(deps, { agent: 'claude' })
-  assert.deepEqual(cl.models.map((m) => m.id), ['fable', 'opus', 'sonnet', 'haiku'])
-  assert.ok(cl.efforts.includes('max'))
-})
-
-test('antigravity models come from its own CLI; antigravity takes an effort', async () => {
-  const out = { agy: 'Fetching available models...\ngemini-4-neon-high\tGemini 4 Neon (High)\nclaude-opus-5-5-low\tClaude Opus 5.5 (Low)\n' }
-  const { deps } = stubs({ exec: async (file) => ({ code: 0, stdout: out[file] ?? '', stderr: '' }) })
-  const agy = await listModels(deps, { agent: 'antigravity' })
-  assert.deepEqual(agy.models, [{ id: 'gemini-4-neon-high', label: 'Gemini 4 Neon (High)' }, { id: 'claude-opus-5-5-low', label: 'Claude Opus 5.5 (Low)' }])
-  assert.deepEqual(agy.efforts, ['low', 'medium', 'high'])
-  assert.ok(launchArgs({ path: '/w' }, { plannerAgent: 'antigravity', plannerSurface: 'chat', plannerModel: 'gemini-4-neon-high', plannerEffort: 'low' }, 'P').includes('--effort'))
-})
-
-test('~/.mte/models.json adds ids to its harness only, without duplicates; a missing or broken file adds none', async () => {
-  const { deps } = stubs()
-  deps.readFile = (p) => (assert.equal(p, '/home/me/.mte/models.json'), JSON.stringify({ claude: ['coder/qwen3.7-plus', 'sonnet', 'two words', 7], antigravity: 'nope' }))
-  assert.deepEqual((await listModels(deps, { agent: 'claude' })).models.map((m) => m.id), ['fable', 'opus', 'sonnet', 'haiku', 'coder/qwen3.7-plus'])
-  deps.readFile = () => { throw new Error('ENOENT') }
-  assert.equal((await listModels(deps, { agent: 'claude' })).models.length, 4)
-})
-
-test('AC1: antigravity models are cached in storage', async () => {
-  let probes = 0
+test('every installed harness is listed; models and their efforts come from orca agent models, cached per machine', async () => {
+  const agents = { agents: [{ id: 'claude', name: 'Claude', default: true }, { id: 'aider', name: 'Aider', default: false }] }
+  const catalog = { agent: 'claude', models: [{ id: 'claude-opus-5-5', label: 'Opus 5.5', efforts: [{ value: 'low', label: 'Low' }, { value: 'max', label: 'Max' }] }, { id: 'plain' }, { label: 'no id' }] }
+  const seen = []
   const mem = new Map()
-  const { deps } = stubs({ exec: async () => (probes++, { code: 0, stdout: 'm\tM\n', stderr: '' }) })
+  const { deps } = stubs({ exec: async (file, args) => (seen.push(args), orcaOut(args[1] === 'models' ? catalog : agents)) })
   deps.storage = { get: async (k) => mem.get(k) ?? null, set: async (k, v) => void mem.set(k, v) }
-  await listModels(deps, { agent: 'antigravity' })
-  await listModels(deps, { agent: 'antigravity' })
-  assert.equal(probes, 1)
+  assert.deepEqual((await listHarnesses(deps)).map((h) => h.id), ['claude', 'aider'])
+  const cl = await listModels(deps, { agent: 'claude' })
+  assert.deepEqual(cl, { models: [{ id: 'claude-opus-5-5', label: 'Opus 5.5', efforts: ['low', 'max'] }, { id: 'plain', label: 'plain', efforts: [] }], error: null })
+  await listModels(deps, { agent: 'claude' })
+  await listModels(deps, { agent: 'claude', target: { env: 'env-1', worktree: 'r::/wt' } })
+  assert.deepEqual(seen.filter((a) => a[1] === 'models'), [
+    ['agent', 'models', '--agent', 'claude', '--json'],
+    ['agent', 'models', '--agent', 'claude', '--worktree', 'r::/wt', '--environment', 'env-1', '--json']
+  ])
 })
+
 
 function searchStubs({ linear, gh = {}, remote = 'git@github.com:MTEKode/mte-flow-plugin.git' } = {}) {
   const calls = []
@@ -1291,7 +1271,7 @@ test('remote setup keeps an mte that is already new enough (a dev npm link stays
   assert.match(terms[1][terms[1].indexOf('--command') + 1], /^mte install && mte install --user/)
 })
 
-test('harnesses are listed on the run target; a remote target lists only built-in models and says so', async () => {
+test('harnesses are listed on the run target; with the selector and the paired server', async () => {
   assert.deepEqual(targetArgs({ env: 'env-1', worktree: 'r::/wt' }), ['--worktree', 'r::/wt', '--environment', 'env-1'])
   assert.deepEqual(targetArgs(null), [])
   assert.deepEqual(targetArgs({ env: '  ', worktree: 3 }), [])
@@ -1300,80 +1280,5 @@ test('harnesses are listed on the run target; a remote target lists only built-i
   const res = await harnessList(deps, { env: 'env-1', worktree: null })
   assert.deepEqual(res.harnesses.map((h) => h.id), ['claude', 'antigravity'])
   assert.deepEqual(seen[0], ['agent', 'installed', '--environment', 'env-1', '--json'])
-  const agy = await listModels({ ...deps, exec: async () => { throw new Error('must not probe locally') } }, { agent: 'antigravity', target: { env: 'env-1', label: 'MAC' } })
-  assert.match(agy.error, /models on MAC are not listed \(needs mte >= 0\.9\.0 there\); type a model id/)
-  const claude = await listModels(deps, { agent: 'claude', target: { env: 'env-1', label: 'MAC' } })
-  assert.equal(claude.error, 'models on MAC are not listed (needs mte >= 0.9.0 there); type a model id') // no worktree: no terminal to ask
-  assert.ok(claude.models.length > 0)
 })
 
-const REMOTE_HINT = 'models on box are not listed (needs mte >= 0.9.0 there); type a model id'
-const memStorage = () => {
-  const mem = new Map()
-  return { get: async (k) => mem.get(k) ?? null, set: async (k, v) => void mem.set(k, v) }
-}
-
-test('parseRemoteModels reads MTE_MODEL rows of one agent, in order, without duplicates, markers or blanks', () => {
-  const tail = ['', 'MTE_MODEL claude a/b', 'MTE_MODEL antigravity x', 'junk', 'MTE_MODEL claude a/b', 'MTE_MODEL claude c', 'MTE_SETUP_OK']
-  assert.deepEqual(parseRemoteModels(tail, 'claude'), ['a/b', 'c'])
-  assert.deepEqual(parseRemoteModels(tail, 'antigravity'), ['x'])
-  assert.deepEqual(parseRemoteModels(undefined, 'claude'), [])
-  assert.deepEqual(parseRemoteModels(['MTE_MODEL claude ok/id', 'MTE_MODEL claude bad$(x)', 'MTE_MODEL claude a;b'], 'claude'), ['ok/id'])
-})
-
-test('a remote target lists seeds plus its ~/.mte/models.json ids; one terminal serves both agents within the TTL', async () => {
-  const { deps, calls } = remoteStubs({ terminalTail: ['MTE_MODEL claude gw/qwen', 'MTE_MODEL claude opus', 'MTE_MODEL antigravity gem-x', 'MTE_SETUP_OK'] })
-  deps.storage = memStorage()
-  const target = { env: null, worktree: 'r-5::/home/u/api', label: 'box', key: 'local|r-5' }
-  const claude = await listModels(deps, { agent: 'claude', target })
-  assert.deepEqual(claude.models.map((m) => m.id), ['fable', 'opus', 'sonnet', 'haiku', 'gw/qwen'])
-  assert.equal(claude.error, null)
-  const agy = await listModels(deps, { agent: 'antigravity', target })
-  assert.deepEqual(agy.models.map((m) => m.id), ['gem-x'])
-  assert.match(agy.error, /are not listed; type a model id/) // its model CLI is still not probed there
-  const terms = orcaArgs(calls, 'terminal', 'create')
-  assert.equal(terms.length, 1)
-  assert.equal(terms[0][terms[0].indexOf('--command') + 1], 'mte models && echo MTE_SETUP_"OK" || echo MTE_SETUP_"FAILED"')
-  assert.equal(terms[0][terms[0].indexOf('--title') + 1], 'MTE models')
-  assert.equal(orcaArgs(calls, 'terminal', 'close').length, 1)
-})
-
-test('a failed remote listing returns seeds and the hint, closes its terminal and is cached for the TTL', async () => {
-  const { deps, calls } = remoteStubs({ terminalTail: ['mte: command not found', 'MTE_SETUP_FAILED'] })
-  deps.storage = memStorage()
-  const target = { env: null, worktree: 'r-5::/home/u/api', label: 'box', key: 'local|r-5' }
-  const res = await listModels(deps, { agent: 'claude', target })
-  assert.deepEqual(res.models.map((m) => m.id), ['fable', 'opus', 'sonnet', 'haiku'])
-  assert.equal(res.error, REMOTE_HINT)
-  assert.equal(orcaArgs(calls, 'terminal', 'close').length, 1)
-  const again = await listModels(deps, { agent: 'claude', target })
-  assert.equal(again.error, REMOTE_HINT)
-  assert.deepEqual(again.models.map((m) => m.id), ['fable', 'opus', 'sonnet', 'haiku'])
-  assert.equal(orcaArgs(calls, 'terminal', 'create').length, 1) // an older mte there does not get a new terminal per panel load
-})
-
-test('a remote target without a worktree selector opens no terminal', async () => {
-  const { deps, calls } = remoteStubs()
-  deps.storage = memStorage()
-  const res = await listModels(deps, { agent: 'claude', target: { env: 'env-1', worktree: null, label: 'box' } })
-  assert.equal(res.error, REMOTE_HINT)
-  assert.equal(orcaArgs(calls, 'terminal', 'create').length, 0)
-})
-
-test('concurrent models.list calls for one host share a single terminal on a cold cache', async () => {
-  const { deps, calls } = remoteStubs({ terminalTail: ['MTE_MODEL claude gw/qwen', 'MTE_MODEL antigravity gem-x', 'MTE_SETUP_OK'] })
-  deps.storage = memStorage()
-  const target = { env: null, worktree: 'r-5::/home/u/api', label: 'box', key: 'local|r-5' }
-  const [claude, agy] = await Promise.all([listModels(deps, { agent: 'claude', target }), listModels(deps, { agent: 'antigravity', target })])
-  assert.equal(orcaArgs(calls, 'terminal', 'create').length, 1)
-  assert.ok(claude.models.some((m) => m.id === 'gw/qwen'))
-  assert.deepEqual(agy.models.map((m) => m.id), ['gem-x'])
-})
-
-test('two different hosts do not share the remote models cache', async () => {
-  const { deps, calls } = remoteStubs({ terminalTail: ['MTE_MODEL claude gw/qwen', 'MTE_SETUP_OK'] })
-  deps.storage = memStorage()
-  await listModels(deps, { agent: 'claude', target: { worktree: 'r-5::/a', label: 'box' } })
-  await listModels(deps, { agent: 'claude', target: { worktree: 'r-6::/b', label: 'other' } })
-  assert.equal(orcaArgs(calls, 'terminal', 'create').length, 2)
-})

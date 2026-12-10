@@ -11,7 +11,7 @@ import { createWorkspaceArgs, goalSlug, parseRef } from '../panel/logic.mjs'
 export const PROMPT_MAX = 4000
 export const TRUNCATION_MARKER = '\n[goal truncated]'
 /** The mte CLI version this plugin release is built for; the setup installs it when `mte` is missing or older. */
-export const REQUIRED_MTE_VERSION = '0.9.3'
+export const REQUIRED_MTE_VERSION = '0.9.4'
 export const MIN_NODE_MAJOR = 24
 export const tarballUrl = (version) =>
   `https://github.com/MTEKode/mte-flow-plugin/releases/download/mte-v${version}/mtekode-mte-${version}.tgz`
@@ -37,9 +37,9 @@ const describeChoice = (agent, model, effort) => [agent, model || 'default model
 
 /** One line the planner repeats in its first reply, so the chat itself says which models run the planner and the workers. */
 export function setupNote(settings) {
-  const planner = describeChoice(settings.plannerAgent, settings.plannerModel, settings.plannerModel && effortsFor(settings.plannerAgent).length ? settings.plannerEffort : '')
-  const worker = describeChoice(settings.workerAgent, settings.workerModel, settings.workerModel && effortsFor(settings.workerAgent).length ? settings.workerEffort : '')
-  const qa = describeChoice(settings.qaAgent, settings.qaModel, settings.qaModel && effortsFor(settings.qaAgent).length ? settings.qaEffort : '')
+  const planner = describeChoice(settings.plannerAgent, settings.plannerModel, settings.plannerModel ? settings.plannerEffort : '')
+  const worker = describeChoice(settings.workerAgent, settings.workerModel, settings.workerModel ? settings.workerEffort : '')
+  const qa = describeChoice(settings.qaAgent, settings.qaModel, settings.qaModel ? settings.qaEffort : '')
   return `(Run setup from the MTE Flow panel. Orchestrator: ${planner}. Coder workers: ${worker}. QA and validator workers: ${qa}. State all three in your first reply.)`
 }
 
@@ -154,13 +154,6 @@ export function resolveOrcaCli({
   return { bin: bundled ?? 'orca', env }
 }
 
-/** Agents whose launch/worker-start accept `--effort`, and the values each takes (panel-v2 feasibility report, section E). */
-export const EFFORTS = {
-  claude: ['low', 'medium', 'high', 'xhigh', 'max'],
-  // Orca's own antigravity catalog offers these three for `--effort`
-  antigravity: ['low', 'medium', 'high']
-}
-export const effortsFor = (agent) => EFFORTS[agent] ?? []
 export const SURFACES = ['chat', 'terminal']
 
 /** Reads the plugin settings, with their defaults. */
@@ -299,8 +292,8 @@ export function pinArgs(settings, role = 'coder') {
     return null
   }
   const args = ['pin', 'set', '--agent', settings[`${k}Agent`], '--model', settings[`${k}Model`], ...(role === 'qa' ? ['--role', 'qa'] : [])]
-  // only the EFFORTS harnesses take an effort: drop it for the rest
-  if (effortsFor(settings[`${k}Agent`]).length && settings[`${k}Effort`]) {
+  // the panel only offers the efforts Orca lists for the picked model
+  if (settings[`${k}Effort`]) {
     args.push('--effort', settings[`${k}Effort`])
   }
   return args
@@ -760,7 +753,7 @@ export function launchArgs(ws, settings, prompt) {
   const args = ['agent', 'launch', '--agent', settings.plannerAgent, '--worktree', ws.selector ?? `path:${ws.path}`, '--surface', settings.plannerSurface, '--focus']
   if (settings.plannerModel) {
     args.push('--model', settings.plannerModel)
-    if (settings.plannerEffort && effortsFor(settings.plannerAgent).length) {
+    if (settings.plannerEffort) {
       args.push('--effort', settings.plannerEffort)
     }
   }
@@ -868,7 +861,7 @@ async function launchPlanner(deps, ws, settings, prompt) {
   const dropped = []
   if (settings.plannerModel) {
     dropped.push(`model ${settings.plannerModel}`)
-    if (settings.plannerEffort && effortsFor(settings.plannerAgent).length) {
+    if (settings.plannerEffort) {
       dropped.push(`effort ${settings.plannerEffort}`)
     }
   }
@@ -1407,9 +1400,6 @@ export const dismissDepthReminder = (storage) => storage.set(DEPTH_REMINDER_KEY,
 // ---- panel v2: harness / model lists and goal search ----
 
 /** The only harnesses MTE Flow runs as planner or worker. */
-export const HARNESSES = ['claude', 'antigravity']
-
-/** Installed supported harnesses: `orca agent installed --json` -> [{ id, name, default }]. */
 /**
  * Where agents run for a run's target: `env` (a paired Orca server) and/or `worktree` (a selector; for an SSH host
  * it makes Orca check that host). Both null = this machine. Only plain strings pass; Orca rejects unknown ones.
@@ -1423,7 +1413,7 @@ export function targetArgs(target) {
 
 export async function listHarnesses(deps, target = null) {
   const res = await orcaJson(deps, ['agent', 'installed', ...targetArgs(target)])
-  return (res.agents ?? []).filter((a) => HARNESSES.includes(a.id)).map((a) => ({ id: a.id, name: a.name ?? a.id, default: Boolean(a.default) }))
+  return (res.agents ?? []).map((a) => ({ id: a.id, name: a.name ?? a.id, default: Boolean(a.default) }))
 }
 
 /** `harness.list` response: a failed listing surfaces as `error` (the panel hints), never as a silent empty list. */
@@ -1435,118 +1425,29 @@ export async function harnessList(deps, target = null) {
   }
 }
 
-// No stock API lists models: seed the stable ids and always let the person type one.
-export const MODEL_SEEDS = {
-  claude: ['fable', 'opus', 'sonnet', 'haiku']
-}
 const MODELS_TTL_MS = 10 * 60_000
 
-/** `agy models` prints `<id>\t<label>` per line (after a "Fetching…" line). */
-export const parseAgyModels = (stdout) =>
-  String(stdout ?? '').split('\n').map((l) => l.split('\t')).filter((c) => c.length >= 2 && /^\S+$/.test(c[0])).map(([id, label]) => ({ id, label: label.trim() }))
-
-/** Harnesses whose models are account-scoped: ask their own CLI. */
-const MODEL_PROBES = {
-  antigravity: { file: 'agy', args: ['models'], parse: parseAgyModels }
-}
-
 /**
- * Extra model ids per harness from the person's own `~/.mte/models.json` (`{ "claude": ["gateway/model", …] }`):
- * ids no CLI can list, such as models a custom launch command routes to another provider. Missing or invalid: none.
+ * Models of one harness, with the efforts each takes, from Orca's own catalog on the run's machine
+ * (`orca agent models`, which takes the same `--worktree` / `--environment` as `agent installed`). Cached in plugin
+ * storage per harness and machine. A harness that takes no `--model` lists none, without an error.
  */
-export function readExtraModels(deps, agent) {
-  try {
-    const read = deps.readFile ?? ((p) => readFileSync(p, 'utf8'))
-    const ids = JSON.parse(read(join(deps.homedir ?? homedir(), '.mte', 'models.json')))[agent]
-    return Array.isArray(ids) ? ids.filter((id) => typeof id === 'string' && id && !/\s/.test(id)) : []
-  } catch {
-    return []
-  }
-}
-
-/** Ids of `MTE_MODEL <agent> <id>` rows (what `mte models` prints), in order, without duplicates. */
-export const parseRemoteModels = (tail, agent) => [
-  ...new Set(
-    (tail ?? []).map((l) => /^MTE_MODEL (\S+) (\S+)$/.exec(String(l).trim())).filter((m) => m && m[1] === agent && /^[A-Za-z0-9_./:=@%+,-]+$/.test(m[2])).map((m) => m[2])
-  )
-]
-
-/**
- * Terminal rows of `mte models` on the run's machine, cached per host so one terminal serves every agent and panel
- * reload for MODELS_TTL_MS. null when no terminal can open there or the run failed. A failure is cached for the TTL
- * too, so a host with an older mte does not get a new terminal on every panel load.
- */
-const remoteModelRuns = new Map()
-function remoteModels(deps, target) {
-  const worktree = typeof target?.worktree === 'string' ? target.worktree.trim() : ''
-  if (!worktree) {
-    return Promise.resolve(null) // no workspace there yet: Orca cannot open a terminal on that machine
-  }
-  const key = `models:remote:${target.env ?? 'local'}|${target.label ?? worktree}`
-  // the panel asks for every harness at once: concurrent callers for one host share one terminal
-  const running = remoteModelRuns.get(key)
-  if (running) {
-    return running
-  }
-  const run = fetchRemoteModels(deps, target, worktree, key).finally(() => remoteModelRuns.delete(key))
-  remoteModelRuns.set(key, run)
-  return run
-}
-
-async function fetchRemoteModels(deps, target, worktree, key) {
-  const cached = await deps.storage?.get(key)
-  if ((cached?.tail || cached?.failed) && Date.now() - cached.at < MODELS_TTL_MS) {
-    return cached.failed ? null : cached.tail
-  }
-  const line = 'mte models && echo MTE_SETUP_"OK" || echo MTE_SETUP_"FAILED"'
-  const run = await runInTerminal(deps, { id: worktree, env: target.env }, line, { timeoutMs: 30_000, pollMs: deps.pollMs ?? 1_000, title: 'MTE models', closeOnFailure: true, limit: 200 })
-  if (run.error) {
-    await deps.storage?.set(key, { at: Date.now(), failed: true })
-    return null
-  }
-  await deps.storage?.set(key, { at: Date.now(), tail: run.tail })
-  return run.tail
-}
-
-/** Models + effort values for one harness; probed lists are cached in plugin storage. A failed probe comes back as `error`, not silent emptiness. */
 export async function listModels(deps, { agent, target = null }) {
-  let models = (MODEL_SEEDS[agent] ?? []).map((id) => ({ id }))
-  let error = null
-  const probe = MODEL_PROBES[agent]
-  if (targetArgs(target).length) {
-    // another machine: its model CLI cannot be probed from here; its ~/.mte/models.json comes through `mte models` in a terminal there
-    const host = String(target?.label ?? 'that host')
-    const remote = await remoteModels(deps, target)
-    if (remote) {
-      const extra = parseRemoteModels(remote, agent).filter((id) => !models.some((m) => m.id === id))
-      models = [...models, ...extra.map((id) => ({ id }))]
-      if (probe) {
-        error = `models on ${host} are not listed; type a model id`
-      }
-    } else {
-      error = `models on ${host} are not listed (needs mte >= 0.9.0 there); type a model id`
-    }
-    return { models, efforts: effortsFor(agent), error }
+  const where = targetArgs(target)
+  const key = `models:${agent}:${where.join(' ')}`
+  const cached = await deps.storage?.get(key)
+  if (cached?.models && Date.now() - cached.at < MODELS_TTL_MS) {
+    return { models: cached.models, error: null }
   }
-  if (probe) {
-    const key = `models:${agent}`
-    const cached = await deps.storage?.get(key)
-    if (cached?.models && Date.now() - cached.at < MODELS_TTL_MS) {
-      models = cached.models
-    } else {
-      const res = await tryExec(deps, probe.file, probe.args, { timeoutMs: 30_000 })
-      if (res.code === 0) {
-        models = probe.parse(res.stdout)
-      } else {
-        error = res.missing ? `\`${probe.file}\` is not on PATH` : firstLine(res) || `${probe.file} ${probe.args.join(' ')} failed`
-      }
-      if (models.length) {
-        await deps.storage?.set(key, { at: Date.now(), models })
-      }
-    }
+  try {
+    const res = await orcaJson(deps, ['agent', 'models', '--agent', agent, ...where])
+    const models = (res.models ?? []).filter((m) => typeof m?.id === 'string' && m.id).map((m) => ({ id: m.id, label: m.label ?? m.id, efforts: (m.efforts ?? []).map((e) => e?.value).filter((v) => typeof v === 'string' && v) }))
+    await deps.storage?.set(key, { at: Date.now(), models })
+    return { models, error: null }
+  } catch (error) {
+    const message = String(error?.message ?? error)
+    return { models: [], error: /does not support --model/.test(message) ? null : message }
   }
-  const extra = readExtraModels(deps, agent).filter((id) => !models.some((m) => m.id === id))
-  return { models: [...models, ...extra.map((id) => ({ id }))], efforts: effortsFor(agent), error }
 }
 
 /** `owner/repo` of a GitHub remote url (https or ssh), else null. */

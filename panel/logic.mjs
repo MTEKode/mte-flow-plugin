@@ -14,43 +14,19 @@ export function modelRows(info, current) {
   return rows
 }
 
-// which shipped icon stands for an origin (a provider id such as `alibaba-coder-plan`); first match wins
-const ORIGIN_ICONS = [[/alibaba|bailian|dashscope|qwen/, 'alibaba'], [/claude|anthropic/, 'claude'], [/nvidia/, 'nvidia']]
-export function originIcon(origin) {
-  const hit = ORIGIN_ICONS.find(([re]) => re.test(String(origin).toLowerCase()))
-  return hit ? `icons/${hit[1]}.png` : null
-}
-
-/** The origin of a model id: its `provider/` prefix, or null. */
-export const originOf = (id) => (String(id).indexOf('/') > 0 ? String(id).slice(0, String(id).indexOf('/')) : null)
-
 /** Case-insensitive AND over the words of `q`, matched against a row's id and label. */
 export function filterRows(rows, q) {
   const words = String(q ?? '').toLowerCase().split(/\s+/).filter(Boolean)
   return words.length ? rows.filter(([value, label]) => words.every((w) => `${value} ${label}`.toLowerCase().includes(w))) : rows
 }
 
-/**
- * Groups model rows by origin: the `provider/` prefix of a model id is the plan or account it bills.
- * Rows without a prefix come first, ungrouped. Labels keep the full id so the closed selector still names the origin.
- */
-export function groupRows(rows) {
-  const groups = [{ origin: null, rows: [] }]
-  for (const [value, label] of rows) {
-    const origin = originOf(value)
-    let group = groups.find((g) => g.origin === origin)
-    if (!group) {
-      groups.push((group = { origin, rows: [] }))
-    }
-    group.rows.push([value, label])
-  }
-  return groups
-}
-
 /** Drops what the harness cannot take: an effort it lacks or one without a model. */
+/** The efforts Orca lists for one model of a harness; none for the default model or an id it did not list. */
+export const effortsOf = (info, model) => info?.models?.find((m) => m.id === model)?.efforts ?? []
+
 export function fitSelection(sel, info) {
   const model = sel.model || ''
-  return { ...sel, model, effort: model && info.efforts.includes(sel.effort) ? sel.effort : '' }
+  return { ...sel, model, effort: effortsOf(info, model).includes(sel.effort) ? sel.effort : '' }
 }
 
 /** Next highlighted index for ArrowDown/ArrowUp/Home/End in a list of `n` rows (wraps; -1 when empty). */
@@ -230,7 +206,7 @@ export function mteDriftHint({ missing, version, required, drift }) {
 export function listHints({ harnessError, models }) {
   const hints = []
   if (harnessError) {
-    hints.push(`Could not list the installed harnesses (${harnessError}); claude and antigravity stay selectable.`)
+    hints.push(`Could not list the installed harnesses (${harnessError}); the current choices stay selectable.`)
   }
   for (const [agent, info] of Object.entries(models ?? {})) {
     if (info?.error) {
