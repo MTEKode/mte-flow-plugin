@@ -139,7 +139,7 @@ export function startWorker(ws: string, cwd: string, env: NodeJS.ProcessEnv, orc
   if (pRole === 'qa' && pin !== null && (own === null || sameModel(own, readPin(ws)))) {
     // warning only: the reviewer should not be the model that wrote the code
     warnings.push(
-      `mte dispatch: warning: the QA worker runs on the coder's model (${pin.agent}/${pin.model}); set a different one with: mte pin set --role qa --agent <a> --model <m>`
+      `mte dispatch: warning: the QA worker runs on the coder's model (${pin.agent}/${pin.model ?? 'default model'}); set a different one with: mte pin set --role qa --agent <a> --model <m>`
     )
   }
   const effectiveAgent = getFlag(extra, 'agent') ?? pin?.agent

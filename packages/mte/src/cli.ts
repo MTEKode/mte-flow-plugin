@@ -51,7 +51,7 @@ Usage:
   mte deploy-check validated --summary <text> [--failed]                  report on the linked Linear issue
   mte guard --command <cmd> [--session-id <id>] [--terminal-handle <h>] [--claude-hook]   planner gate + worker pin (exit 2 = deny)
   mte dispatch --task <id> [--role explorer|coder|validator|qa|aux] [-- <extra worker-start args>]   start a worker with its role's pin
-  mte pin set --agent <a> --model <m> [--effort <e>] [--role coder|qa] | mte pin get --json [--role qa]
+  mte pin set --agent <a> [--model <m> [--effort <e>]] [--role coder|qa] | mte pin get --json [--role qa]
   mte planner claim [--force] [--session-id <id>] [--terminal-handle <h>] | mte planner show --json
   mte planner release [--workspace <path>]                                drop the planner claim (next claim needs no --force)
   mte phase show [--json] [--workspace <path>] | mte phase --claude-hook   the run's current phase (recorded by the Claude Stop hook)

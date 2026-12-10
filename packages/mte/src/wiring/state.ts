@@ -4,7 +4,8 @@ import { join, resolve } from 'node:path'
 
 /** Who is calling: Orca session id (native chat) and/or terminal handle (terminal agents). */
 export type Identity = { sessionId?: string; terminalHandle?: string }
-export type WorkerPin = { agent: string; model: string; effort?: string }
+/** `model` is absent when the agent runs on its own default (or takes no `--model` at launch); an effort needs a model. */
+export type WorkerPin = { agent: string; model?: string; effort?: string }
 /** Which worker a pin applies to: `coder` (also the fallback for every other worker) or `qa` (validator and QA workers). */
 export type PinRole = 'coder' | 'qa'
 export const PIN_ROLES: readonly PinRole[] = ['coder', 'qa']
@@ -136,15 +137,15 @@ export function readPin(ws: string, role: PinRole = 'coder'): WorkerPin | null {
   const raw = readJsonFile(pinPath(ws, role))
   const agent = optString(raw?.agent)
   const model = optString(raw?.model)
-  if (agent === undefined || model === undefined) {
+  if (agent === undefined) {
     return null
   }
   const effort = optString(raw?.effort)
-  return { agent, model, ...(effort ? { effort } : {}) }
+  return { agent, ...(model ? { model, ...(effort ? { effort } : {}) } : {}) }
 }
 
 export function writePin(ws: string, pin: WorkerPin, role: PinRole = 'coder'): WorkerPin {
-  const clean: WorkerPin = { agent: pin.agent, model: pin.model, ...(pin.effort ? { effort: pin.effort } : {}) }
+  const clean: WorkerPin = { agent: pin.agent, ...(pin.model ? { model: pin.model, ...(pin.effort ? { effort: pin.effort } : {}) } : {}) }
   writeJsonFile(pinPath(ws, role), clean)
   return clean
 }

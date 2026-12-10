@@ -11,7 +11,7 @@ import { createWorkspaceArgs, goalSlug, parseRef } from '../panel/logic.mjs'
 export const PROMPT_MAX = 4000
 export const TRUNCATION_MARKER = '\n[goal truncated]'
 /** The mte CLI version this plugin release is built for; the setup installs it when `mte` is missing or older. */
-export const REQUIRED_MTE_VERSION = '0.9.6'
+export const REQUIRED_MTE_VERSION = '0.9.7'
 export const MIN_NODE_MAJOR = 24
 export const tarballUrl = (version) =>
   `https://github.com/MTEKode/mte-flow-plugin/releases/download/mte-v${version}/mtekode-mte-${version}.tgz`
@@ -286,15 +286,20 @@ export function installArgs(settings) {
   return ['install', ...(settings?.explorerModel ? ['--explorer-model', settings.explorerModel] : [])]
 }
 
-/** `mte pin set` argv for one worker role (`coder` reads the worker* settings, `qa` the qa* ones); null without a model. */
+/**
+ * `mte pin set` argv for one worker role (`coder` reads the worker* settings, `qa` the qa* ones). The agent is always
+ * pinned, so the picked harness runs even on its default model (and a pin left by an earlier run never survives);
+ * the model and its effort only when picked. null without an agent.
+ */
 export function pinArgs(settings, role = 'coder') {
   const k = role === 'qa' ? 'qa' : 'worker'
-  if (!settings[`${k}Model`]) {
+  if (!settings[`${k}Agent`]) {
     return null
   }
-  const args = ['pin', 'set', '--agent', settings[`${k}Agent`], '--model', settings[`${k}Model`], ...(role === 'qa' ? ['--role', 'qa'] : [])]
-  // the panel only offers the efforts Orca lists for the picked model
-  if (settings[`${k}Effort`]) {
+  const model = settings[`${k}Model`]
+  // the model and its effort only when picked (the panel only offers the efforts listed for that model)
+  const args = ['pin', 'set', '--agent', settings[`${k}Agent`], ...(model ? ['--model', model] : []), ...(role === 'qa' ? ['--role', 'qa'] : [])]
+  if (model && settings[`${k}Effort`]) {
     args.push('--effort', settings[`${k}Effort`])
   }
   return args
@@ -1452,14 +1457,44 @@ export async function listModels(deps, { agent, target = null }) {
     return { models: cached.models, error: null }
   }
   try {
+    const own = where.length ? null : await ownCatalog(deps, agent)
+    if (own) {
+      await deps.storage?.set(key, { at: Date.now(), models: own })
+      return { models: own, error: null }
+    }
     const res = await orcaJson(deps, ['agent', 'models', '--agent', agent, ...where])
     const models = (res.models ?? []).filter((m) => typeof m?.id === 'string' && m.id).map((m) => ({ id: m.id, label: m.label ?? m.id, efforts: (m.efforts ?? []).map((e) => e?.value).filter((v) => typeof v === 'string' && v) }))
     await deps.storage?.set(key, { at: Date.now(), models })
     return { models, error: null }
   } catch (error) {
     const message = String(error?.message ?? error)
-    return { models: [], error: /does not support --model/.test(message) ? null : message }
+    // not an error: Orca starts this harness without `--model`, so it runs on the model set in the harness itself
+    return /does not support --model/.test(message) ? { models: [], error: null, note: `Orca cannot pass a model to ${agent}: it runs on the model set in ${agent} itself.` } : { models: [], error: message }
   }
+}
+
+const MUSE_EFFORTS = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra']
+
+/**
+ * Models of a harness Orca launches with `--model` but cannot list (`agent models` answers "does not support
+ * discovery"): asked from the harness CLI on this machine. null for every other harness; throws the CLI's own words
+ * (a missing login) so the panel shows them.
+ * ponytail: this machine only; a paired server's Muse lists nothing until Orca's catalog covers it.
+ */
+async function ownCatalog(deps, agent) {
+  if (agent !== 'muse') {
+    return null
+  }
+  const res = await deps.exec('muse', ['exec', '--list-models'], {}).catch(() => null)
+  if (!res) {
+    return null
+  }
+  const ids = String(res.stdout ?? '').split('\n').map((l) => l.trim()).filter((l) => /^[\w.:/-]+$/.test(l))
+  if (!ids.length) {
+    const said = `${res.stdout ?? ''}\n${res.stderr ?? ''}`.split('\n').map((l) => l.trim()).filter(Boolean).pop()
+    throw new Error(said || 'muse listed no models')
+  }
+  return ids.map((id) => ({ id, label: id, efforts: MUSE_EFFORTS }))
 }
 
 /** `owner/repo` of a GitHub remote url (https or ssh), else null. */

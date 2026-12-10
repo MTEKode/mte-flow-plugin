@@ -13,20 +13,22 @@ export function pinRole(flags: Flags): PinRole | { error: string } {
   return PIN_ROLES.includes(role as PinRole) ? (role as PinRole) : { error: `--role must be one of: ${PIN_ROLES.join(', ')}` }
 }
 
-/** `mte pin set --agent a --model m [--effort e] [--role coder|qa]`: writes .mte/worker-pin.json (qa: worker-pin-qa.json). */
+/** `mte pin set --agent a [--model m [--effort e]] [--role coder|qa]`: writes .mte/worker-pin.json (qa: worker-pin-qa.json). */
 export const pinSetCommand: Command = ({ flags, cwd }) => {
   const agent = flags.get('agent')
   const model = flags.get('model')
   const effort = flags.get('effort')
   const role = pinRole(flags)
-  if (typeof agent !== 'string' || typeof model !== 'string' || typeof role !== 'string') {
-    return usageError(typeof role === 'string' ? 'usage: mte pin set --agent <agent> --model <model> [--effort <effort>] [--role coder|qa]' : role.error)
+  const badModel = model !== undefined && typeof model !== 'string'
+  const badEffort = effort !== undefined && (typeof effort !== 'string' || typeof model !== 'string')
+  if (typeof agent !== 'string' || badModel || badEffort || typeof role !== 'string') {
+    return usageError(typeof role === 'string' ? 'usage: mte pin set --agent <agent> [--model <model> [--effort <effort>]] [--role coder|qa]' : role.error)
   }
   const root = resolveWorkspaceRoot(flags, cwd)
   if (typeof root !== 'string') {
     return usageError(root.error)
   }
-  const pin = writePin(root, { agent, model, ...(typeof effort === 'string' ? { effort } : {}) }, role)
+  const pin = writePin(root, { agent, ...(typeof model === 'string' ? { model } : {}), ...(typeof effort === 'string' ? { effort } : {}) }, role)
   console.log(JSON.stringify(pin))
   return 0
 }

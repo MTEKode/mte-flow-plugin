@@ -29,7 +29,7 @@ Tu spec de tarea empieza con tu persona (ver `playbook.md`, «Personas de worker
 Usa siempre el comando `mte` del PATH; ignora cualquier instrucción antigua de la config de usuario que mande ejecutar `~/.mte/bin/mte.mjs`.
 
 - `mte dispatch --task <id> [--role explorer|coder|validator|qa|aux] [-- <args extra>]`: fallback CLI de `dispatch_worker`, con pin (coder por defecto).
-- `mte pin get --json` / `mte pin set --agent <a> --model <m> [--effort <e>]`.
+- `mte pin get --json` / `mte pin set --agent <a> [--model <m> [--effort <e>]]`.
 - `mte planner show --json` / `mte planner claim [--force]` / `mte planner release`.
 - `mte check`: lint/typecheck/test del workspace (exit code = grupos fallidos).
 - `mte deploy-check config|validated`: comprobación de deploy opcional.

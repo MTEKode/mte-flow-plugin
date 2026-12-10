@@ -2,7 +2,7 @@
 export const KIND_LABEL = { linear: 'Linear', pr: 'PR', issue: 'Issue' }
 
 // icons shipped in panel/icons (the frame cannot load remote images); other harnesses get a letter badge
-const HARNESS_ICONS = ['claude', 'antigravity']
+const HARNESS_ICONS = ['claude', 'antigravity', 'muse', 'devin', 'opencode']
 export const iconFor = (agent) => (HARNESS_ICONS.includes(agent) ? `icons/${agent}.png` : null)
 
 /** `[value, label]` rows of the model selector; a current model the harness did not list stays selectable. */
@@ -211,6 +211,8 @@ export function listHints({ harnessError, models }) {
   for (const [agent, info] of Object.entries(models ?? {})) {
     if (info?.error) {
       hints.push(`Could not list ${agent} models (${info.error}); type a model id instead.`)
+    } else if (info?.note) {
+      hints.push(info.note)
     }
   }
   return hints

@@ -14,16 +14,18 @@ const deny = (reason: string): Verdict => ({ allow: false, reason })
 
 /** The flags a worker-start must carry for this pin. */
 export function pinFlags(pin: WorkerPin): string[] {
-  return ['--agent', pin.agent, '--model', pin.model, ...(pin.effort ? ['--effort', pin.effort] : [])]
+  return ['--agent', pin.agent, ...(pin.model ? ['--model', pin.model, ...(pin.effort ? ['--effort', pin.effort] : [])] : [])]
 }
 
 function checkPin(inv: Invocation, pin: WorkerPin): Verdict {
   const effort = getFlag(inv.args, 'effort')
   const effortOk = pin.effort === undefined || effort === pin.effort
-  if (getFlag(inv.args, 'agent') === pin.agent && getFlag(inv.args, 'model') === pin.model && effortOk) {
+  // an agent-only pin fixes the agent and leaves the model to the caller
+  const modelOk = pin.model === undefined || getFlag(inv.args, 'model') === pin.model
+  if (getFlag(inv.args, 'agent') === pin.agent && modelOk && effortOk) {
     return ALLOW
   }
-  const rest = removeFlags(inv.args, ['agent', 'model', 'effort'])
+  const rest = removeFlags(inv.args, pin.model === undefined ? ['agent'] : ['agent', 'model', 'effort'])
   const corrected = [renderBin(inv.bin), ...['orchestration', 'worker-start', ...rest, ...pinFlags(pin)].map(shellQuote)].join(' ')
   const task = getFlag(inv.args, 'task')
   const tip = task ? ` (or: mte dispatch --task ${task})` : ''

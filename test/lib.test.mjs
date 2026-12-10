@@ -136,18 +136,18 @@ test('start run: planner show, install, pin set, then the orca CLI launch with /
   const seq = calls.filter((c) => c.kind === 'exec')
   assert.deepEqual(
     seq.map((c) => `${c.file} ${c.args.slice(0, 2).join(' ')}`),
-    ['mte planner show', 'mte install', 'mte pin set', '/App/Resources/bin/orca agent launch']
+    ['mte planner show', 'mte install', 'mte pin set', 'mte pin set', '/App/Resources/bin/orca agent launch']
   )
   assert.deepEqual(seq[0].args, ['planner', 'show', '--json'])
   assert.deepEqual(seq[1].args, ['install'])
   assert.equal(seq[1].cwd, '/repo/feat')
   assert.deepEqual(seq[2].args, ['pin', 'set', '--agent', 'claude', '--model', 'claude-sonnet-5-5', '--effort', 'high'])
   assert.equal(seq[2].cwd, '/repo/feat')
-  assert.deepEqual(seq[3].args, [
+  assert.deepEqual(seq[4].args, [
     'agent', 'launch', '--agent', 'claude', '--worktree', 'path:/repo/feat', '--surface', 'chat', '--focus',
     '--prompt', `/mte-flow build the thing\n\n${setupNote({ plannerAgent: 'claude', plannerModel: '', workerAgent: 'claude', workerModel: 'claude-sonnet-5-5', workerEffort: 'high', qaAgent: 'claude' })}`, '--json'
   ])
-  assert.deepEqual(seq[3].env, { ORCA_USER_DATA_PATH: '/ud' })
+  assert.deepEqual(seq[4].env, { ORCA_USER_DATA_PATH: '/ud' })
   assert.ok(!calls.some((c) => c.method === 'agent.launch'))
 })
 
@@ -187,12 +187,12 @@ test('start run: planner overrides from the form beat the settings', async () =>
   assert.deepEqual(calls.find((c) => c.kind === 'exec' && c.args[0] === 'install').args, ['install'])
 })
 
-test('start run skips the pin when no worker model is set', async () => {
-  const { deps, calls } = stubs()
+test('start run pins the picked agents even without a model, so a harness on its default model still runs', async () => {
+  const { deps, calls } = stubs({ settings: { workerAgent: 'devin', qaAgent: 'muse' } })
   const result = await startRun(deps, { goal: 'x' })
   assert.equal(result.ok, true)
-  assert.equal(result.pinned, false)
-  assert.ok(!calls.some((c) => c.kind === 'exec' && c.args[0] === 'pin'))
+  assert.equal(result.pinned, true)
+  assert.deepEqual(calls.filter((c) => c.kind === 'exec' && c.args[0] === 'pin').map((c) => c.args), [['pin', 'set', '--agent', 'devin'], ['pin', 'set', '--agent', 'muse', '--role', 'qa']])
 })
 
 test('start run stops at the first failing step and never launches', async () => {
@@ -418,7 +418,7 @@ test('a claim whose session Orca reports closed is released without asking; an o
   const closed = await run([])
   assert.equal(closed.result.ok, true)
   assert.equal(closed.result.replacedStale, true)
-  assert.deepEqual(closed.calls, ['planner show', 'agent show', 'install', 'planner release', 'agent launch'])
+  assert.deepEqual(closed.calls, ['planner show', 'agent show', 'install', 'pin set', 'pin set', 'planner release', 'agent launch'])
   const open = await run([{ kind: 'chat' }])
   assert.equal(open.result.error.code, 'planner_claimed')
   assert.deepEqual(open.calls, ['planner show', 'agent show'])
@@ -430,7 +430,7 @@ test('Replace path releases the claim, then launches, in order', async () => {
   assert.equal(result.ok, true)
   assert.deepEqual(
     calls.filter((c) => c.kind === 'exec').map((c) => c.args.slice(0, 2).join(' ')),
-    ['planner show', 'install', 'pin set', 'planner release', 'agent launch']
+    ['planner show', 'install', 'pin set', 'pin set', 'planner release', 'agent launch']
   )
 })
 
@@ -473,7 +473,7 @@ test('a failed model listing surfaces as error; a harness that takes no --model 
   const res = await listModels(fail('provider offline'), { agent: 'antigravity' })
   assert.deepEqual(res.models, [])
   assert.match(res.error, /provider offline/)
-  assert.deepEqual(await listModels(fail('Agent devin does not support --model at launch.'), { agent: 'devin' }), { models: [], error: null })
+  assert.deepEqual(await listModels(fail('Agent devin does not support --model at launch.'), { agent: 'devin' }), { models: [], error: null, note: 'Orca cannot pass a model to devin: it runs on the model set in devin itself.' })
 })
 
 test('AC5: readClaim reports a corrupt claim as an actionable error (T-0004 exit)', async () => {
@@ -829,9 +829,19 @@ test('run links: free text fails before anything runs; a failing attach is repor
   assert.deepEqual(res.linkFailures, ['ENG-123 (Linear is not connected)'])
 })
 
-test('qa pin: set with --role qa next to the coder pin; skipped without a qa model', async () => {
+test('muse models come from its own CLI on this machine; its words surface when it lists none', async () => {
+  const muse = (out) => stubs({ exec: async (file, args) => (file === 'muse' ? { code: 0, ...out } : { code: 1, stdout: '{}', stderr: '' }) }).deps
+  const res = await listModels(muse({ stdout: 'muse: note with spaces\nmuse-spark-1.3\nmuse-spark-1.2\n', stderr: '' }), { agent: 'muse' })
+  assert.deepEqual(res.models.map((m) => m.id), ['muse-spark-1.3', 'muse-spark-1.2'])
+  assert.ok(res.models[0].efforts.includes('high'))
+  const none = await listModels(muse({ stdout: 'missing meta credentials: run `muse login`\n', stderr: '' }), { agent: 'muse' })
+  assert.deepEqual(none.models, [])
+  assert.match(none.error, /muse login/)
+})
+
+test('qa pin: set with --role qa next to the coder pin; the agent alone without a qa model', async () => {
   assert.deepEqual(pinArgs({ qaAgent: 'claude', qaModel: 'haiku', qaEffort: 'low' }, 'qa'), ['pin', 'set', '--agent', 'claude', '--model', 'haiku', '--role', 'qa', '--effort', 'low'])
-  assert.equal(pinArgs({ qaAgent: 'claude', qaModel: '' }, 'qa'), null)
+  assert.deepEqual(pinArgs({ qaAgent: 'claude', qaModel: '', qaEffort: 'low' }, 'qa'), ['pin', 'set', '--agent', 'claude', '--role', 'qa'])
   const { deps, calls } = newWsStubs({ settings: { workerModel: 'sonnet', qaModel: 'haiku' } })
   const result = await startRun(deps, { goal: 'x' })
   assert.equal(result.pinned, true)
@@ -877,7 +887,7 @@ test('AC1: the toggle off keeps the 0.8.1 argv and step sequence exactly (no wor
   const result = await startRun(deps, { goal: 'build the thing' })
   assert.equal(result.ok, true)
   assert.equal(result.createdWorkspace, undefined)
-  assert.deepEqual(calls.filter((c) => c.kind === 'exec').map((c) => c.args.slice(0, 2).join(' ')), ['planner show', 'install', 'pin set', 'agent launch'])
+  assert.deepEqual(calls.filter((c) => c.kind === 'exec').map((c) => c.args.slice(0, 2).join(' ')), ['planner show', 'install', 'pin set', 'pin set', 'agent launch'])
   assert.equal(orcaArgs(calls, 'worktree', 'show').length, 0)
   assert.equal(orcaArgs(calls, 'worktree', 'create').length, 0)
   assert.ok(orcaArgs(calls, 'agent', 'launch')[0].includes('path:/repo/feat'), 'the focused launch still uses path:')

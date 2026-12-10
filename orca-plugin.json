@@ -3,7 +3,7 @@
   "execution": "trusted-worker",
   "id": "mte-flow",
   "name": "MTE Flow",
-  "version": "0.9.6",
+  "version": "0.9.7",
   "description": "Start and watch MTE Flow runs on stock Orca: install MTE in a workspace, pin the worker agent, launch the planner and follow runs and workers.",
   "engines": {
     "orca": ">=1.4.248"
@@ -112,7 +112,7 @@
       {
         "key": "qaModel",
         "title": "QA model",
-        "description": "Pinned with `mte pin set --role qa`. Leave empty to let QA workers use the coder pin.",
+        "description": "Pinned with `mte pin set --role qa`. Leave empty to run the QA agent on its default model.",
         "type": "string",
         "placeholder": "coder pin",
         "default": ""

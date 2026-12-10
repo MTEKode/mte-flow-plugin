@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, describe, it } from 'node:test'
 import { isWorkerWorktree, writeWorkerMarker } from './wiring/dispatch-record.ts'
-import { evaluateCommand } from './wiring/guard-logic.ts'
+import { evaluateCommand, pinFlags } from './wiring/guard-logic.ts'
 import { readPhase, readPlanner, writePhase, writePin, writePlanner } from './wiring/state.ts'
 
 const CLI = new URL('./cli.ts', import.meta.url).pathname
@@ -438,6 +438,15 @@ describe('pin, planner and dispatch cli', () => {
     assert.equal(mte(ws, ['planner', 'claim', '--session-id', 'b', '--force']).status, 0)
     const show = JSON.parse(mte(ws, ['planner', 'show', '--json']).stdout)
     assert.equal(show.sessionId, 'b')
+  })
+
+  it('an agent-only pin (a harness on its default model) is stored and applied without --model; an effort needs a model', () => {
+    const ws = repo()
+    assert.equal(mte(ws, ['pin', 'set', '--agent', 'devin']).status, 0)
+    assert.deepEqual(JSON.parse(mte(ws, ['pin', 'get', '--json']).stdout), { agent: 'devin' })
+    assert.notEqual(mte(ws, ['pin', 'set', '--agent', 'devin', '--effort', 'high']).status, 0)
+    assert.deepEqual(pinFlags({ agent: 'devin' }), ['--agent', 'devin'])
+    assert.deepEqual(pinFlags({ agent: 'muse', model: 'm', effort: 'high' }), ['--agent', 'muse', '--model', 'm', '--effort', 'high'])
   })
 
   it('planner release removes the claim so the next claim needs no --force', () => {
