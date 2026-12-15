@@ -97,7 +97,7 @@ describe('createMcpServer', () => {
     expect((await session.client.listTools()).tools.map((tool) => tool.name).sort()).toEqual(ALL_TOOLS)
     const denied = await call(session, 'record_decision', { feature: 'f', decision: 'leaked?', rationale: 'r' })
     expect(denied.isError).toBe(true)
-    expect(denied.payload).toEqual({ ok: false, error: 'dispatch_id is required in a worker worktree' })
+    expect(denied.payload).toEqual({ ok: false, error: 'dispatch_id is required: only the claimed planner may call a tool without one' })
     expect(existsSync(memoryDbPath(workspace))).toBe(false)
     // `mte planner claim --force` by this caller: the same connection now serves memory calls.
     writePlanner(workspace, { sessionId: 'p-new' })

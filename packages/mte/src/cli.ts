@@ -50,7 +50,7 @@ Usage:
   mte deploy-check config [--json]                                        show deploy-check config (never the password)
   mte deploy-check validated --summary <text> [--failed]                  report on the linked Linear issue
   mte guard --command <cmd> [--session-id <id>] [--terminal-handle <h>] [--claude-hook]   planner gate + worker pin (exit 2 = deny)
-  mte dispatch --task <id> [--role explorer|coder|validator|qa|aux] [-- <extra worker-start args>]   start a worker with its role's pin
+  mte dispatch --task <id> [--role explorer|coder|validator|qa|aux] [--allow-busy-worktree] [-- <extra worker-start args>]   start a worker in this worktree with its role's pin (exit 4: a coder is already live there)
   mte pin set --agent <a> [--model <m> [--effort <e>]] [--role coder|qa] | mte pin get --json [--role qa]
   mte planner claim [--force] [--session-id <id>] [--terminal-handle <h>] | mte planner show --json
   mte planner release [--workspace <path>]                                drop the planner claim (next claim needs no --force)
@@ -58,7 +58,7 @@ Usage:
   mte status [--json] [--workspace <path>]                                planner claim, worker pins, run phase and run id (always exit 0)
   mte worker-stop --claude-hook                                           Stop hook: blocks a worker once before it calls finish / report_verdict
   mte install [--workspace <path>] [--explorer-model <id>]                wire skill, Claude hook and memory MCP (explorer subagent model: sonnet)
-  mte install --worker --planner-worktree <path> [--workspace <path>]     install into a coder's child worktree (no tracked files touched)
+  mte install --worker --planner-worktree <path> [--workspace <path>]     install into a child worktree you created for a worker (no tracked files touched)
   mte install --user                                                      install the mte-flow skill in ~/.claude/skills
   mte --version | mte help
 `

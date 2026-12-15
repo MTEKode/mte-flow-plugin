@@ -11,7 +11,7 @@ import { createWorkspaceArgs, goalSlug, parseRef } from '../panel/logic.mjs'
 export const PROMPT_MAX = 4000
 export const TRUNCATION_MARKER = '\n[goal truncated]'
 /** The mte CLI version this plugin release is built for; the setup installs it when `mte` is missing or older. */
-export const REQUIRED_MTE_VERSION = '0.9.9'
+export const REQUIRED_MTE_VERSION = '0.10.0'
 export const MIN_NODE_MAJOR = 24
 export const tarballUrl = (version) =>
   `https://github.com/MTEKode/mte-flow-plugin/releases/download/mte-v${version}/mtekode-mte-${version}.tgz`
@@ -1058,7 +1058,7 @@ async function worktreeIndex(deps) {
   }
 }
 
-/** The planner's worktree for a worker workspace: its parent when the coder runs in a child worktree, else itself. */
+/** The planner's worktree for a worker workspace: itself by default (workers share it); its parent when the worker runs in a child worktree. */
 export function plannerHome(index, workspaceId) {
   const parent = index.get(workspaceId)?.parent
   const id = parent && index.has(parent) ? parent : workspaceId

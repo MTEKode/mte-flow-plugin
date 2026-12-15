@@ -1,8 +1,9 @@
+import { spawnSync } from 'node:child_process'
+import { resolve } from 'node:path'
 import { errorMessage } from '../error-message.ts'
-import { installWorkspace } from '../commands/install.ts'
 import { pinRoleFor } from '../commands/pin.ts'
 import type { Role } from '../tools/registry.ts'
-import { readDispatch, writeDispatch } from '../wiring/dispatch-record.ts'
+import { listDispatches, readDispatch, writeDispatch } from '../wiring/dispatch-record.ts'
 import type { DispatchRecord } from '../wiring/dispatch-record.ts'
 import { gatePlanner, pinFlags } from '../wiring/guard-logic.ts'
 import { orcaJson } from '../wiring/orca.ts'
@@ -15,14 +16,15 @@ export type StartWorkerInput = {
   taskId: string
   role: Exclude<Role, 'planner'>
   worktree?: string
-  name?: string
+  /** Start a coder in a worktree where another coder is still live (they would edit the same files and index). */
+  allowBusyWorktree?: boolean
   model?: string
   effort?: string
   extra?: string[]
 }
 export type StartWorkerResult =
-  | { ok: true; dispatchId: string; worktree: string; warnings: string[] }
-  | { ok: false; code: number; error: string; worktree?: string; warnings: string[] }
+  | { ok: true; dispatchId: string; worktree: string; baseSha?: string; warnings: string[] }
+  | { ok: false; code: number; error: string; warnings: string[] }
 
 /** Concurrent workers per Run; the next dispatch waits. Override with MTE_MAX_WORKERS (must be a positive integer). */
 export const DEFAULT_MAX_WORKERS = 3
@@ -33,15 +35,15 @@ const isRecord = (value: unknown): value is Json => typeof value === 'object' &&
 const str = (value: unknown): string | undefined => (typeof value === 'string' && value !== '' ? value : undefined)
 
 /**
- * Live, unsettled workers in the Run bound to this terminal, or null when orca cannot tell (fail open, logged once
+ * Dispatch ids of the live, unsettled workers in the Run bound to this terminal, or null when orca cannot tell (fail open, logged once
  * to .mte/guard.log). ponytail: --limit 100 caps the probe; a Run with more than 100 unsettled workers would
  * under-count and loosen the cap — impossible in practice, since one planner dispatches a handful.
  */
-function activeWorkers(orca: OrcaRunner, cwd: string, ws: string): number | null {
+function activeWorkers(orca: OrcaRunner, cwd: string, ws: string): (string | undefined)[] | null {
   const res = orca(['orchestration', 'worker-list', '--json', '--terminal-state', 'active', '--limit', '100'], cwd)
   try {
-    const workers: { state?: string }[] = JSON.parse(res.stdout).result.workers
-    return workers.filter((w) => !SETTLED.has(w.state ?? '')).length
+    const workers: { state?: string; dispatchId?: string }[] = JSON.parse(res.stdout).result.workers
+    return workers.filter((w) => !SETTLED.has(w.state ?? '')).map((w) => w.dispatchId)
   } catch (error) {
     logGuard(ws, `dispatch: worker-list failed open: ${errorMessage(error)}`)
     return null
@@ -100,22 +102,15 @@ function readWorkerShow(orca: OrcaRunner, cwd: string, dispatchId: string): { ru
 }
 
 /**
- * Starts one worker: planner gate, worker cap, role pin, a child worktree for coders, `worker-start`, then the
- * dispatch record. Every orca call goes through the injected runner. Explicit flags in `extra` win over the pin.
+ * Starts one worker in the planner's worktree (or the given one): planner gate, worker cap, role pin, one live
+ * coder per worktree, `worker-start`, then the dispatch record. Every orca call goes through the injected runner.
+ * Explicit flags in `extra` win over the pin.
  */
 export function startWorker(ws: string, cwd: string, env: NodeJS.ProcessEnv, orca: OrcaRunner, input: StartWorkerInput): StartWorkerResult {
   const warnings: string[] = []
   const { taskId, role } = input
   const extra = input.extra ?? []
-  let created: string | undefined
-  // a worktree created in this call is never deleted: say where it is so a retry can reuse it
-  const fail = (code: number, error: string): StartWorkerResult => ({
-    ok: false,
-    code,
-    error: created === undefined ? error : `${error} (worktree ${created} was created and left in place; retry with --worktree path:${created})`,
-    ...(created === undefined ? {} : { worktree: created }),
-    warnings
-  })
+  const fail = (code: number, error: string): StartWorkerResult => ({ ok: false, code, error, warnings })
   try {
     const verdict = gatePlanner('worker-start', identityFromEnv(env), ws)
     if (!verdict.allow) {
@@ -129,8 +124,8 @@ export function startWorker(ws: string, cwd: string, env: NodeJS.ProcessEnv, orc
     return fail(1, max)
   }
   const active = activeWorkers(orca, cwd, ws)
-  if (active !== null && active >= max) {
-    return fail(3, `mte dispatch: ${active} workers already running (limit ${max}); wait for one to finish (orca orchestration inbox) and dispatch again`)
+  if (active !== null && active.length >= max) {
+    return fail(3, `mte dispatch: ${active.length} workers already running (limit ${max}); wait for one to finish (orca orchestration inbox) and dispatch again`)
   }
 
   const pRole = pinRoleFor(role)
@@ -157,30 +152,23 @@ export function startWorker(ws: string, cwd: string, env: NodeJS.ProcessEnv, orc
     }
   }
 
-  // a coder gets its own child worktree unless told otherwise, so its branch is reviewed and merged, never committed on the planner's
-  let worktreeFlag: string[] = input.worktree === undefined ? [] : ['--worktree', input.worktree]
-  let worktree = input.worktree?.replace(/^path:/, '') ?? getFlag(extra, 'worktree') ?? ws
-  if (role === 'coder' && input.worktree === undefined && !hasFlag(extra, 'worktree')) {
-    const made = orca(['worktree', 'create', '--name', input.name ?? `task-${taskId}`, '--parent-worktree', 'current', '--json'], cwd)
-    const info = orcaJson(made)
-    const path = isRecord(info?.worktree) ? str(info.worktree.path) : undefined
-    if (made.status !== 0 || path === undefined) {
+  // every worker runs in the planner's worktree unless told otherwise, so the code lands on the branch the user runs
+  const worktreeFlag: string[] = input.worktree === undefined ? [] : ['--worktree', input.worktree]
+  const worktree = input.worktree?.replace(/^path:/, '') ?? getFlag(extra, 'worktree')?.replace(/^path:/, '') ?? ws
+  if (role === 'coder' && input.allowBusyWorktree !== true && active !== null) {
+    // ponytail: paths are compared as given, so a non-path selector (id:, current) never matches; resolve selectors through orca if planners start using them
+    const busy = listDispatches(ws).find(
+      (r) => r.role === 'coder' && r.finished === undefined && active.includes(r.dispatchId) && resolve(r.worktree) === resolve(worktree)
+    )
+    if (busy !== undefined) {
       return fail(
-        made.status || 1,
-        made.stderr.trim() || `mte dispatch: could not read the worktree path from orca: ${made.stdout.trim().slice(0, 300)}`
+        4,
+        `mte dispatch: coder ${busy.dispatchId} (task ${busy.taskId}) is still working in ${worktree}; two coders in one worktree overwrite each other. Wait for it to finish, use another worktree, or pass --allow-busy-worktree`
       )
     }
-    created = path
-    try {
-      for (const line of installWorkspace(path, { worker: true, plannerWorktree: ws })) {
-        warnings.push(line)
-      }
-    } catch (error) {
-      return fail(1, `mte dispatch: installing MTE in ${path} failed: ${errorMessage(error)}`)
-    }
-    worktreeFlag = ['--worktree', `path:${path}`]
-    worktree = path
   }
+  const head = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: worktree, encoding: 'utf8' })
+  const baseSha = head.status === 0 ? str(head.stdout.trim()) : undefined
 
   const started = orca(['orchestration', 'worker-start', '--task', taskId, ...worktreeFlag, ...pinned, ...inputFlags, ...extra, '--json'], cwd)
   if (started.status !== 0) {
@@ -213,6 +201,7 @@ export function startWorker(ws: string, cwd: string, env: NodeJS.ProcessEnv, orc
     ...(shown?.runId === undefined ? {} : { runId: shown.runId }),
     worktree,
     startedAt: new Date().toISOString(),
+    ...(baseSha === undefined ? {} : { baseSha }),
     ...(shown?.identity === undefined ? {} : { identity: shown.identity })
   }
   try {
@@ -220,5 +209,5 @@ export function startWorker(ws: string, cwd: string, env: NodeJS.ProcessEnv, orc
   } catch (error) {
     return fail(1, `mte dispatch: worker ${dispatchId} started but its record could not be written: ${errorMessage(error)}`)
   }
-  return { ok: true, dispatchId, worktree, warnings }
+  return { ok: true, dispatchId, worktree, ...(baseSha === undefined ? {} : { baseSha }), warnings }
 }

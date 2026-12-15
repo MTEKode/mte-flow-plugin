@@ -12,6 +12,8 @@ export type DispatchRecord = {
   runId?: string
   worktree: string
   startedAt: string
+  /** HEAD of the worktree when the worker started: the review range of a task is `baseSha..HEAD`. */
+  baseSha?: string
   identity?: Identity
   pendingAsk?: boolean
   verdict?: Verdict
@@ -55,25 +57,34 @@ export function updateDispatch(ws: string, dispatchId: string, patch: Partial<Di
   return next
 }
 
-/** Newest unfinished record whose identity is the caller (a worker that was re-dispatched resolves to its latest dispatch). */
-export function findDispatchByIdentity(ws: string, who: Identity): DispatchRecord | null {
+/** Every readable record of this repo; an unreadable one is logged and skipped. */
+export function listDispatches(ws: string): DispatchRecord[] {
   const dir = dispatchesDir(ws)
   if (!existsSync(dir)) {
-    return null
+    return []
   }
-  let best: DispatchRecord | null = null
+  const records: DispatchRecord[] = []
   for (const file of readdirSync(dir)) {
     if (!file.endsWith('.json')) {
       continue
     }
-    let rec: DispatchRecord | null
     try {
-      rec = readDispatch(ws, file.slice(0, -'.json'.length))
+      const rec = readDispatch(ws, file.slice(0, -'.json'.length))
+      if (rec !== null) {
+        records.push(rec)
+      }
     } catch (error) {
-      logGuard(ws, `findDispatchByIdentity skipped ${file}: ${error instanceof Error ? error.message : String(error)}`)
-      continue
+      logGuard(ws, `listDispatches skipped ${file}: ${error instanceof Error ? error.message : String(error)}`)
     }
-    if (rec === null || rec.finished !== undefined || rec.identity === undefined || !sameCaller(rec.identity, who)) {
+  }
+  return records
+}
+
+/** Newest unfinished record whose identity is the caller (a worker that was re-dispatched resolves to its latest dispatch). */
+export function findDispatchByIdentity(ws: string, who: Identity): DispatchRecord | null {
+  let best: DispatchRecord | null = null
+  for (const rec of listDispatches(ws)) {
+    if (rec.finished !== undefined || rec.identity === undefined || !sameCaller(rec.identity, who)) {
       continue
     }
     if (best === null || rec.startedAt > best.startedAt) {

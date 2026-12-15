@@ -56,7 +56,6 @@ if [ "$2" = worker-list ]; then ${listBody || 'echo \'{"ok":true,"result":{"work
 echo "${prefix} $@" >&2
 if [ "\${FAKE_ORCA_EXIT:-0}" != 0 ]; then exit "$FAKE_ORCA_EXIT"; fi
 case "$1 $2" in
-  "worktree create") mkdir -p "$PWD/child-wt"; echo '{"ok":true,"result":{"worktree":{"path":"'"$PWD"'/child-wt"}}}';;
   "orchestration worker-start") echo '{"ok":true,"result":{"dispatch":{"id":"ctx_t"}}}';;
   *) exit 1;;
 esac
@@ -254,21 +253,15 @@ describe('review fixes', () => {
     }
   })
 
-  it('dispatch -- --name <n> names the created coder worktree and is not forwarded to worker-start', () => {
+  it('dispatch starts a coder in the planner worktree: no worktree is created and extra flags reach worker-start', () => {
     const ws = repo()
-    // worktree create's output is not printed, so a wrapper logs every orca argv to a file
-    const log = join(ws, 'orca.log')
-    const logging = join(ws, 'logging-orca')
-    writeFileSync(logging, `#!/bin/sh\necho "$@" >> "${log}"\nexec "${join(bin, 'fake-orca')}" "$@"\n`)
-    chmodSync(logging, 0o755)
-    const orca = { ORCA_CLI_COMMAND: logging, ORCA_AGENT_SESSION_ID: 'p' }
+    const orca = { ORCA_CLI_COMMAND: join(bin, 'fake-orca'), ORCA_AGENT_SESSION_ID: 'p' }
     mte(ws, ['planner', 'claim', '--session-id', 'p'])
-    const named = mte(ws, ['dispatch', '--task', 'T-1', '--', '--name', 'feat-x'], orca)
-    assert.equal(named.status, 0)
-    assert.match(readFileSync(log, 'utf8'), /^worktree create --name feat-x --parent-worktree current --json$/m)
-    assert.equal(startLine(named.stderr), 'ORCA orchestration worker-start --task T-1 --worktree path:WT')
-    // no worktree is created with an explicit --worktree, so --name stays a worker-start flag
-    const kept = mte(ws, ['dispatch', '--task', 'T-1', '--', '--worktree', 'current', '--name', 'w'], orca)
+    const plain = mte(ws, ['dispatch', '--task', 'T-1'], orca)
+    assert.equal(plain.status, 0)
+    assert.doesNotMatch(plain.stderr, /worktree create/)
+    assert.equal(startLine(plain.stderr), 'ORCA orchestration worker-start --task T-1')
+    const kept = mte(ws, ['dispatch', '--task', 'T-1', '--allow-busy-worktree', '--', '--worktree', 'current', '--name', 'w'], orca)
     assert.equal(startLine(kept.stderr), 'ORCA orchestration worker-start --task T-1 --worktree current --name w')
   })
 
@@ -467,10 +460,10 @@ describe('pin, planner and dispatch cli', () => {
     mte(ws, ['pin', 'set', '--agent', 'claude', '--model', 'sonnet', '--effort', 'high'])
     mte(ws, ['planner', 'claim', '--session-id', 'p'])
     const plain = mte(ws, ['dispatch', '--task', 'T-1'], orca)
-    assert.equal(startLine(plain.stderr), 'ORCA orchestration worker-start --task T-1 --worktree path:WT --agent claude --model sonnet --effort high')
-    assert.match(plain.stdout, /^dispatch ctx_t \(coder\) in .*child-wt$/m)
+    assert.equal(startLine(plain.stderr), 'ORCA orchestration worker-start --task T-1 --agent claude --model sonnet --effort high')
+    assert.ok(plain.stdout.includes(`dispatch ctx_t (coder) in ${realpathSync(ws)}`), plain.stdout)
     const esc = mte(ws, ['dispatch', '--task', 'T-1', '--', '--model', 'opus'], orca)
-    assert.equal(startLine(esc.stderr), 'ORCA orchestration worker-start --task T-1 --worktree path:WT --agent claude --effort high --model opus')
+    assert.equal(startLine(esc.stderr), 'ORCA orchestration worker-start --task T-1 --agent claude --effort high --model opus')
     assert.equal(mte(ws, ['dispatch', '--task', 'T-1'], { ...orca, ORCA_AGENT_SESSION_ID: 'w' }).status, 2)
     assert.equal(startLine(mte(ws, ['dispatch', '--task', 'T-1', '--', '--worktree', 'current'], orca).stderr), 'ORCA orchestration worker-start --task T-1 --agent claude --model sonnet --effort high --worktree current')
     assert.equal(mte(ws, ['dispatch', '--task', 'T-1'], { ...orca, FAKE_ORCA_EXIT: '7' }).status, 7)
@@ -488,7 +481,7 @@ describe('pin, planner and dispatch cli', () => {
     assert.deepEqual(JSON.parse(mte(ws, ['pin', 'get', '--json']).stdout), { agent: 'claude', model: 'sonnet' })
     assert.equal(startLine(mte(ws, ['dispatch', '--task', 'T-1', '--role', 'qa'], orca).stderr), 'ORCA orchestration worker-start --task T-1 --agent claude --model haiku --effort low')
     assert.doesNotMatch(mte(ws, ['dispatch', '--task', 'T-1', '--role', 'qa'], orca).stderr, /coder's model/)
-    assert.equal(startLine(mte(ws, ['dispatch', '--task', 'T-1'], orca).stderr), 'ORCA orchestration worker-start --task T-1 --worktree path:WT --agent claude --model sonnet')
+    assert.equal(startLine(mte(ws, ['dispatch', '--task', 'T-1'], orca).stderr), 'ORCA orchestration worker-start --task T-1 --agent claude --model sonnet')
     assert.equal(mte(ws, ['dispatch', '--task', 'T-1', '--role', 'boss'], orca).status, 1)
     const guard = (cmd) => mte(ws, ['guard', '--command', cmd, '--session-id', 'p']).status
     assert.equal(guard('orca orchestration worker-start --task T-1 --agent claude --model haiku --effort low'), 0)
@@ -511,7 +504,7 @@ describe('dispatch concurrency limit', () => {
     assert.match(full.stderr, /3 workers already running \(limit 3\)/)
     assert.doesNotMatch(full.stderr, /ORCA/)
     const raised = mte(ws, ['dispatch', '--task', 'T-1'], { ...orca, MTE_MAX_WORKERS: '4' })
-    assert.equal(startLine(raised.stderr), 'ORCA orchestration worker-start --task T-1 --worktree path:WT')
+    assert.equal(startLine(raised.stderr), 'ORCA orchestration worker-start --task T-1')
     const lowered = mte(ws, ['dispatch', '--task', 'T-1'], { ...orca, MTE_MAX_WORKERS: '2' })
     assert.equal(lowered.status, 3) // AC6: a valid MTE_MAX_WORKERS=2 is honored
     assert.equal(mte(ws, ['dispatch', '--task', 'T-1'], { ...orca, MTE_MAX_WORKERS: '' }).status, 3) // empty falls back to the default 3
@@ -568,12 +561,12 @@ describe('dispatch executable', () => {
     const ws = repo()
     mte(ws, ['planner', 'claim', '--session-id', 'p'])
     const viaVar = mte(ws, ['dispatch', '--task', 'T-9'], { ORCA_CLI_COMMAND: join(bin, 'fake-orca'), ORCA_AGENT_SESSION_ID: 'p' })
-    assert.equal(startLine(viaVar.stderr), 'ORCA orchestration worker-start --task T-9 --worktree path:WT')
+    assert.equal(startLine(viaVar.stderr), 'ORCA orchestration worker-start --task T-9')
     const dir = mkdtempSync(join(root, 'path-'))
     writeFileSync(join(dir, 'orca'), fakeOrca('', 'PATHORCA'))
     chmodSync(join(dir, 'orca'), 0o755)
     const viaPath = mte(ws, ['dispatch', '--task', 'T-9'], { PATH: `${dir}:${process.env.PATH}`, ORCA_CLI_COMMAND: '', ORCA_AGENT_SESSION_ID: 'p' })
-    assert.equal(startLine(viaPath.stderr).replace('PATHORCA', 'ORCA'), 'ORCA orchestration worker-start --task T-9 --worktree path:WT')
+    assert.equal(startLine(viaPath.stderr).replace('PATHORCA', 'ORCA'), 'ORCA orchestration worker-start --task T-9')
   })
 })
 
@@ -715,7 +708,7 @@ describe('skill assets', () => {
     }
     assert.ok(!/orca mte/.test(skill + playbook))
     assert.match(playbook, /mte dispatch/)
-    assert.match(playbook, /Tras fusionar cada tarea\*\* llama `record_task`/)
+    assert.match(playbook, /Cuando una tarea pasa la fase 6\*\* llama `record_task`/)
     assert.match(playbook, /Revisión autónoma[\s\S]*search_tasks/)
     // the 8 run phases, in order
     const phases = ['1. **Exploración.**', '2. **Brainstorming.**', '3. **Grill me.**', '4. **Write spec.**', '5. **Coder.**', '6. **QA.**', '7. **Resumen.**', '8. **PR en draft.**']
@@ -731,6 +724,11 @@ describe('skill assets', () => {
     assert.match(playbook, /despacha 1 Revisor \(`role: qa`/)
     assert.ok(!/# MTE Validator|# MTE QA/.test(playbook))
     assert.match(playbook, /En `trivial`, implementa tú/)
+    // 0.10.0: workers share the planner worktree, the coder commits and nothing is merged
+    assert.ok(!/worktree hijo \(|tú fusionas su rama|Antes de fusionar/.test(playbook))
+    assert.match(playbook, /Un solo Coder vivo por worktree[\s\S]*código 4/)
+    assert.match(playbook, /commitea tu trabajo en la rama actual[\s\S]*nunca `git add -A`/)
+    assert.match(playbook, /git revert --no-edit <base_sha>\.\.HEAD/)
     assert.ok(playbook.includes('# MTE Explorador'))
     for (const text of [skill, playbook]) {
       assert.match(text, /~\/\.mte\/bin\/mte\.mjs/)

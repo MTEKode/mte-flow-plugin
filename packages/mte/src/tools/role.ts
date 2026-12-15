@@ -2,7 +2,7 @@ import { isWorkerWorktree, readDispatch } from '../wiring/dispatch-record.ts'
 import { identityFromEnv, logGuard, readPlanner, sameCaller } from '../wiring/state.ts'
 import type { Role } from './registry.ts'
 
-const NEEDS_DISPATCH_ID = 'dispatch_id is required in a worker worktree'
+const NEEDS_DISPATCH_ID = 'dispatch_id is required: only the claimed planner may call a tool without one'
 
 /** True when this caller may act as the planner: no claim exists, or the claim is theirs. */
 function isPlannerCaller(ws: string, env: NodeJS.ProcessEnv): boolean {

@@ -114,7 +114,7 @@ function hiddenCheck() {
 function releaseFixtureWorkers() {
   for (const state of ['retained', 'reclaimable']) {
     const { workers = [] } = orcaJson(['orchestration', 'worker-list', '--terminal-state', state, '--limit', '100', '--full'])
-    for (const w of workers.filter((w) => String(w.resource?.worktreeId ?? '').includes(`/${basename(FIXTURE)}`))) { // worker worktrees live under ~/orca/workspaces/<fixture name>/
+    for (const w of workers.filter((w) => String(w.resource?.worktreeId ?? '').includes(`/${basename(FIXTURE)}`))) { // workers run in the fixture worktree (or one under ~/orca/workspaces/<fixture name>/)
       sh(ORCA, ['orchestration', 'worker-release', '--dispatch', w.dispatchId], HERE, { allowFail: true })
     }
   }

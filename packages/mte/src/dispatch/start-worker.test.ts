@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, describe, it } from 'node:test'
 import { expect } from '../test-support/expect.ts'
-import { isWorkerWorktree, readDispatch } from '../wiring/dispatch-record.ts'
+import { isWorkerWorktree, readDispatch, updateDispatch, writeDispatch } from '../wiring/dispatch-record.ts'
 import type { OrcaResult, OrcaRunner } from '../wiring/orca.ts'
 import { writePin, writePlanner } from '../wiring/state.ts'
 import { startWorker } from './start-worker.ts'
@@ -47,44 +47,60 @@ const showReceipt = ok({
 const noWorkers = ok({ workers: [] })
 
 describe('startWorker', () => {
-  it('coder without worktree creates a child worktree, installs it and starts with the coder pin', () => {
+  it('a coder with no worktree works in the planner worktree: no worktree create, no worker marker, base sha recorded', () => {
     const ws = repo('coder')
-    const child = join(root, 'coder-child')
-    git(ws, 'worktree', 'add', '-q', child)
     writePin(ws, { agent: 'claude', model: 'sonnet', effort: 'high' })
-    const orca = fake({
-      'worker-list': () => noWorkers,
-      'worktree create': () => ok({ worktree: { path: child } }),
-      'worker-start': () => startReceipt(),
-      'worker-show': () => showReceipt
-    })
+    const orca = fake({ 'worker-list': () => noWorkers, 'worker-start': () => startReceipt(), 'worker-show': () => showReceipt })
+    const head = git(ws, 'rev-parse', 'HEAD').stdout.trim()
     const res = startWorker(ws, ws, {}, orca.run, { taskId: 'T-1', role: 'coder' })
-    expect(res).toEqual({ ok: true, dispatchId: 'ctx_abc', worktree: child, warnings: [] })
-    expect(orca.calls[1]).toEqual(['worktree', 'create', '--name', 'task-T-1', '--parent-worktree', 'current', '--json'])
-    expect(orca.calls[2]).toEqual([
-      'orchestration', 'worker-start', '--task', 'T-1', '--worktree', `path:${child}`,
-      '--agent', 'claude', '--model', 'sonnet', '--effort', 'high', '--json'
-    ])
-    expect(isWorkerWorktree(child)).toBe(true)
-    expect(git(child, 'status', '--porcelain').stdout).toBe('')
+    expect(res).toEqual({ ok: true, dispatchId: 'ctx_abc', worktree: ws, baseSha: head, warnings: [] })
+    expect(orca.calls.some((c) => c[0] === 'worktree')).toBe(false)
+    expect(orca.calls[1]).toEqual(['orchestration', 'worker-start', '--task', 'T-1', '--agent', 'claude', '--model', 'sonnet', '--effort', 'high', '--json'])
+    expect(isWorkerWorktree(ws)).toBe(false)
     expect(readDispatch(ws, 'ctx_abc')).toMatchObject({
-      dispatchId: 'ctx_abc', role: 'coder', taskId: 'T-1', worktree: child, runId: 'run_1',
+      dispatchId: 'ctx_abc',
+      role: 'coder',
+      taskId: 'T-1',
+      runId: 'run_1',
+      worktree: ws,
+      baseSha: head,
       identity: { sessionId: 'sess-1', terminalHandle: 'term_1' }
     })
   })
 
-  it('uses the given name for the created worktree', () => {
-    const ws = repo('named')
-    const child = join(root, 'named-child')
-    git(ws, 'worktree', 'add', '-q', child)
-    const orca = fake({
-      'worker-list': () => noWorkers,
-      'worktree create': () => ok({ worktree: { path: child } }),
-      'worker-start': () => startReceipt(),
-      'worker-show': () => showReceipt
+  describe('one live coder per worktree', () => {
+    const live = (id: string) => ok({ workers: [{ state: 'running', dispatchId: id }] })
+    const started = (ws: string, id: string, worktree = ws) =>
+      writeDispatch(ws, { dispatchId: id, role: 'coder', taskId: 'T-1', worktree, startedAt: '2026-01-01T00:00:00.000Z' })
+
+    it('refuses a second coder in the same worktree with code 4 and never starts it', () => {
+      const ws = repo('busy')
+      started(ws, 'ctx_1')
+      const orca = fake({ 'worker-list': () => live('ctx_1'), 'worker-start': () => startReceipt('ctx_2') })
+      const res = startWorker(ws, ws, {}, orca.run, { taskId: 'T-2', role: 'coder' })
+      expect(res).toMatchObject({ ok: false, code: 4 })
+      expect(res.ok === false && res.error).toMatch(/coder ctx_1 \(task T-1\) is still working in .*--allow-busy-worktree/)
+      expect(orca.calls.some((c) => c[1] === 'worker-start')).toBe(false)
     })
-    startWorker(ws, ws, {}, orca.run, { taskId: 'T-1', role: 'coder', name: 'feature-x' })
-    expect(orca.calls[1]?.slice(0, 4)).toEqual(['worktree', 'create', '--name', 'feature-x'])
+
+    it('starts it with the override, in another worktree, and as qa beside the live coder', () => {
+      const ws = repo('busy-ok')
+      started(ws, 'ctx_1')
+      const run = (input: Parameters<typeof startWorker>[4]) =>
+        startWorker(ws, ws, {}, fake({ 'worker-list': () => live('ctx_1'), 'worker-start': () => startReceipt('ctx_2'), 'worker-show': () => showReceipt }).run, input)
+      expect(run({ taskId: 'T-2', role: 'coder', allowBusyWorktree: true }).ok).toBe(true)
+      expect(run({ taskId: 'T-2', role: 'coder', worktree: 'path:/other/repo' }).ok).toBe(true)
+      expect(run({ taskId: 'T-1', role: 'qa' }).ok).toBe(true)
+    })
+
+    it('a coder that finished, or that orca no longer lists as active, does not block the worktree', () => {
+      const ws = repo('busy-gone')
+      started(ws, 'ctx_dead')
+      started(ws, 'ctx_done')
+      updateDispatch(ws, 'ctx_done', { finished: { outcome: 'succeeded', at: '2026-01-01T00:01:00.000Z' } })
+      const orca = fake({ 'worker-list': () => live('ctx_done'), 'worker-start': () => startReceipt('ctx_2'), 'worker-show': () => showReceipt })
+      expect(startWorker(ws, ws, {}, orca.run, { taskId: 'T-2', role: 'coder' }).ok).toBe(true)
+    })
   })
 
   it('qa with an explicit worktree creates nothing and uses the qa pin', () => {
@@ -193,64 +209,10 @@ describe('startWorker', () => {
     expect(readDispatch(ws, 'ctx_abc')?.identity).toEqual({ sessionId: 'sess-1', terminalHandle: 'term_1' })
   })
 
-  it('a failed worktree create returns its status and stderr and skips worker-start', () => {
-    const ws = repo('wt-fail')
-    const orca = fake({ 'worker-list': () => noWorkers, 'worktree create': () => ({ status: 4, stdout: '', stderr: 'boom\n' }) })
-    expect(startWorker(ws, ws, {}, orca.run, { taskId: 'T-1', role: 'coder' })).toEqual({ ok: false, code: 4, error: 'boom', warnings: [] })
-    expect(orca.calls.some((c) => c[1] === 'worker-start')).toBe(false)
-  })
-
   it('returns orca\'s status when worker-start fails', () => {
     const ws = repo('start-fail')
     const orca = fake({ 'worker-list': () => noWorkers, 'worker-start': () => ({ status: 7, stdout: '', stderr: 'nope\n' }) })
     expect(startWorker(ws, ws, {}, orca.run, { taskId: 'T-1', role: 'explorer' })).toEqual({ ok: false, code: 7, error: 'nope', warnings: [] })
-  })
-})
-
-describe('startWorker partial failure', () => {
-  function withChild(name: string) {
-    const ws = repo(name)
-    const child = join(root, `${name}-child`)
-    git(ws, 'worktree', 'add', '-q', child)
-    // a tracked .mcp.json in the child makes the install emit a skip warning before the failure
-    writeFileSync(join(child, '.mcp.json'), JSON.stringify({ mcpServers: { other: { command: 'x' } } }))
-    git(child, 'add', '.mcp.json')
-    git(child, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'track')
-    return { ws, child }
-  }
-  const suffix = (child: string) => `(worktree ${child} was created and left in place; retry with --worktree path:${child})`
-
-  it('worker-start failing after a created worktree reports the path and keeps earlier warnings', () => {
-    const { ws, child } = withChild('pf-start')
-    const orca = fake({
-      'worker-list': () => noWorkers,
-      'worktree create': () => ok({ worktree: { path: child } }),
-      'worker-start': () => ({ status: 1, stdout: '', stderr: 'nope\n' })
-    })
-    const res = startWorker(ws, ws, {}, orca.run, { taskId: 'T-1', role: 'coder' })
-    expect(res).toMatchObject({ ok: false, code: 1, worktree: child })
-    expect(res.ok === false && res.error).toBe(`nope ${suffix(child)}`)
-    expect(res.ok === false && res.warnings.join('\n')).toContain('skipped tracked .mcp.json')
-    expect(existsSync(child)).toBe(true)
-  })
-
-  it('an unreadable dispatch id after a created worktree mentions the path too', () => {
-    const { ws, child } = withChild('pf-id')
-    const orca = fake({
-      'worker-list': () => noWorkers,
-      'worktree create': () => ok({ worktree: { path: child } }),
-      'worker-start': () => ({ status: 0, stdout: 'junk', stderr: '' })
-    })
-    const res = startWorker(ws, ws, {}, orca.run, { taskId: 'T-1', role: 'coder' })
-    expect(res.ok === false && res.error).toBe(`mte dispatch: could not read the dispatch id from orca: junk ${suffix(child)}`)
-    expect(res).toMatchObject({ worktree: child })
-  })
-
-  it('a qa failure creates no worktree, so no suffix and no worktree field', () => {
-    const ws = repo('pf-qa')
-    const orca = fake({ 'worker-list': () => noWorkers, 'worker-start': () => ({ status: 5, stdout: '', stderr: 'bad\n' }) })
-    const res = startWorker(ws, ws, {}, orca.run, { taskId: 'T-1', role: 'qa' })
-    expect(res).toEqual({ ok: false, code: 5, error: 'bad', warnings: [] })
   })
 })
 

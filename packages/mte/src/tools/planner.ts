@@ -25,21 +25,24 @@ function dispatchWorker(ctx: ToolContext, input: Record<string, unknown>): ToolR
   if (typeof role !== 'string' || !WORKER_ROLES.includes(role as never)) {
     return invalid('dispatch_worker', 'role', `must be one of ${WORKER_ROLES.join(', ')}`)
   }
-  const bad = badOptional(input, ['worktree', 'name', 'model', 'effort'])
+  const bad = badOptional(input, ['worktree', 'model', 'effort'])
   if (bad !== undefined) {
     return invalid('dispatch_worker', bad, 'must be a non-empty string')
   }
   const startInput: StartWorkerInput = { taskId, role: role as StartWorkerInput['role'] }
-  for (const [key, field] of [['worktree', 'worktree'], ['name', 'name'], ['model', 'model'], ['effort', 'effort']] as const) {
+  for (const [key, field] of [['worktree', 'worktree'], ['model', 'model'], ['effort', 'effort']] as const) {
     if (input[field] !== undefined) {
       startInput[key] = input[field] as string
     }
+  }
+  if (input.allow_busy_worktree === true) {
+    startInput.allowBusyWorktree = true
   }
   const res = startWorker(ctx.workspaceRoot, ctx.workspaceRoot, ctx.env, ctx.orca, startInput)
   if (!res.ok) {
     return { ok: false, error: [res.error, ...res.warnings].join('\n') }
   }
-  return { ok: true, data: { dispatch_id: res.dispatchId, worktree: res.worktree, warnings: res.warnings } }
+  return { ok: true, data: { dispatch_id: res.dispatchId, worktree: res.worktree, base_sha: res.baseSha, warnings: res.warnings } }
 }
 
 function messageWorker(ctx: ToolContext, input: Record<string, unknown>): ToolResult {
@@ -94,14 +97,14 @@ export function plannerTools(): ToolDef[] {
   return [
     {
       name: 'dispatch_worker',
-      description: 'Start a worker for a task in its own Orca workspace. Returns the dispatch id and worktree.',
+      description: "Start a worker for a task in the planner's worktree (or the given one). A coder is refused while another coder is live in the same worktree. Returns the dispatch id, the worktree and base_sha (HEAD at start: the task's review range is base_sha..HEAD).",
       inputSchema: {
         type: 'object',
         properties: {
           task_id: str('Task id, e.g. T-0001'),
           role: { type: 'string', enum: [...WORKER_ROLES], description: 'Worker role' },
-          worktree: str('Existing worktree selector to reuse'),
-          name: str('Worker name'),
+          worktree: str("Existing worktree to work in instead of the planner's, e.g. path:/abs/dir (another repo, or a child worktree you created)"),
+          allow_busy_worktree: { type: 'boolean', description: 'Start a coder even if another coder is live in that worktree' },
           model: str('Model override'),
           effort: str('Effort override')
         },

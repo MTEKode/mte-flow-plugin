@@ -6,6 +6,11 @@ import { after, before, describe, it } from 'node:test'
 import { expect } from '../test-support/expect.ts'
 import { writeDispatch, writeWorkerMarker } from '../wiring/dispatch-record.ts'
 import { absoluteGitDir, gitCommonDir, writePlanner } from '../wiring/state.ts'
+import { gatePlanner } from '../wiring/guard-logic.ts'
+import { memoryTools } from './memory.ts'
+import { plannerTools } from './planner.ts'
+import { callTool } from './registry.ts'
+import type { Role, ToolContext } from './registry.ts'
 import { listingSet, resolveRole } from './role.ts'
 
 let root: string
@@ -28,7 +33,7 @@ function repo(): string {
 }
 
 const as = (sessionId: string): NodeJS.ProcessEnv => ({ ORCA_AGENT_SESSION_ID: sessionId })
-const NEEDS_ID = { error: 'dispatch_id is required in a worker worktree' }
+const NEEDS_ID = { error: 'dispatch_id is required: only the claimed planner may call a tool without one' }
 
 before(() => {
   root = realpathSync(mkdtempSync(join(tmpdir(), 'mte-role-')))
@@ -103,5 +108,38 @@ describe('role resolution', () => {
     writeWorkerMarker(child, ws)
     writeDispatch(ws, { dispatchId: 'D-9', role: 'coder', taskId: 'T-1', worktree: child, startedAt: 'x' })
     expect(resolveRole(child, as('W'), 'D-9')).toBe('coder')
+  })
+
+  describe('a worker in the planner worktree (no worker marker)', () => {
+    const tools = [...memoryTools(), ...plannerTools()]
+    const shared = () => {
+      const ws = repo()
+      writePlanner(ws, { sessionId: 'P' })
+      writeDispatch(ws, { dispatchId: 'D-1', role: 'coder', taskId: 'T-1', worktree: ws, startedAt: 'x', identity: { sessionId: 'W' } })
+      return ws
+    }
+
+    it('is denied run-create, worker-start and the planner-only tools, with or without its dispatch id', async () => {
+      const ws = shared()
+      expect(gatePlanner('run-create', { sessionId: 'W' }, ws).allow).toBe(false)
+      expect(gatePlanner('worker-start', { sessionId: 'W' }, ws).allow).toBe(false)
+      expect(resolveRole(ws, as('W'))).toEqual(NEEDS_ID)
+      const role = resolveRole(ws, as('W'), 'D-1')
+      expect(role).toBe('coder')
+      for (const name of ['record_task', 'search_memory', 'record_decision', 'dispatch_worker', 'answer_worker']) {
+        expect(await callTool(tools, {} as ToolContext, role as Role, name, {})).toEqual({ ok: false, error: `${name}: not available to role coder` })
+      }
+    })
+
+    it('leaves the planner its role, its tools and its commands', async () => {
+      const ws = shared()
+      expect(gatePlanner('run-create', { sessionId: 'P' }, ws).allow).toBe(true)
+      expect(gatePlanner('worker-start', { sessionId: 'P' }, ws).allow).toBe(true)
+      expect(resolveRole(ws, as('P'))).toBe('planner')
+      expect(listingSet(ws)).toBe('all')
+      // past the role check: the handler answers, here with its own input error
+      const res = await callTool(tools, {} as ToolContext, 'planner', 'dispatch_worker', {})
+      expect(res.ok === false && res.error).toMatch(/invalid input: task_id/)
+    })
   })
 })

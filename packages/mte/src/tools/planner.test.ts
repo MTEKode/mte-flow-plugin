@@ -74,9 +74,9 @@ describe('planner tools', () => {
 
     it('rejects a missing task_id and a bad optional field', async () => {
       expect(await run('dispatch_worker', { role: 'coder' })).toEqual({ ok: false, error: 'dispatch_worker: invalid input: task_id: must be a non-empty string' })
-      expect(await run('dispatch_worker', { task_id: 'T-1', role: 'coder', name: 3 })).toEqual({
+      expect(await run('dispatch_worker', { task_id: 'T-1', role: 'coder', model: 3 })).toEqual({
         ok: false,
-        error: 'dispatch_worker: invalid input: name: must be a non-empty string'
+        error: 'dispatch_worker: invalid input: model: must be a non-empty string'
       })
     })
 
