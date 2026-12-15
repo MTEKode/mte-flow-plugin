@@ -721,7 +721,11 @@ describe('skill assets', () => {
     const phases = ['1. **Exploración.**', '2. **Brainstorming.**', '3. **Grill me.**', '4. **Write spec.**', '5. **Coder.**', '6. **QA.**', '7. **Resumen.**', '8. **PR en draft.**']
     const at = phases.map((p) => playbook.indexOf(p))
     assert.ok(at.every((i, n) => i > 0 && (n === 0 || i > at[n - 1])), JSON.stringify(at))
-    assert.match(playbook, /3 workers Explorador[\s\S]*sin conexión entre ellos/)
+    // exploring is the planner's by default; explorers are opt-in, and a worker never reads the playbook
+    assert.match(playbook, /Explora tú por defecto[\s\S]*hasta 3 Exploradores[\s\S]*sin conexión entre ellos/)
+    assert.match(playbook, /Tras tres, para/)
+    assert.match(playbook, /6→5 y 8→1/)
+    assert.match(skill, /no leas `playbook\.md`/)
     assert.match(playbook, /Al llegar a 10 preguntas, para y pregunta si quiere relanzar la exploración/)
     assert.match(playbook, /despacha 2 workers con `role: qa`/)
     assert.ok(playbook.includes('# MTE Explorador'))

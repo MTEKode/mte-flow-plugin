@@ -7,7 +7,7 @@ allowed-tools: Bash(mte status:*)
 
 # MTE Flow
 
-MTE es un flujo de tres roles coordinado con `orca orchestration`: un **planner** (arquitecto) interroga los requisitos, escribe specs de tarea y despacha; los **coders** implementan; los **validators** y **QA** verifican. El detalle completo está en `playbook.md`, junto a este archivo: léelo entero antes de actuar.
+MTE es un flujo de tres roles coordinado con `orca orchestration`: un **planner** (arquitecto) interroga los requisitos, escribe specs de tarea y despacha; los **coders** implementan; los **validators** y **QA** verifican. El detalle del planner está en `playbook.md`, junto a este archivo.
 
 ## Si eres el planner (`/mte-flow <objetivo>`)
 
@@ -22,7 +22,7 @@ Estado actual: !`mte status --json`
 
 ## Si eres un worker (explorador, coder, validator, QA, poller)
 
-Tu spec de tarea empieza con tu persona (ver `playbook.md`, «Personas de worker»). No despachas workers ni creas runs. Pasa siempre tu `dispatch_id` a las herramientas MCP `mte`. Dudas bloqueantes: `ask_planner` y espera; el Coder puede pedir QA con `request_qa`. Cierra con `finish` (explorador, coder, aux) o `report_verdict` (validator, QA). Sin MCP: `orca orchestration ask --question "<pregunta>"` (termina el turno) y `orca orchestration send --type worker_done`.
+Tu spec de tarea ya trae tu persona completa: no leas `playbook.md`. No despachas workers ni creas runs. Pasa siempre tu `dispatch_id` a las herramientas MCP `mte`. Dudas bloqueantes: `ask_planner` y espera; el Coder puede pedir QA con `request_qa`. Cierra con `finish` (explorador, coder, aux) o `report_verdict` (validator, QA). Sin MCP: `orca orchestration ask --question "<pregunta>"` (termina el turno) y `orca orchestration send --type worker_done`.
 
 ## Comandos mte
 
