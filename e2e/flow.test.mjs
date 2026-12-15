@@ -53,7 +53,7 @@ describe('checkFlow', () => {
   it('flags missing phases, a coder without requirements lock, missing QA and missing PR', () => {
     const events = goodRun().filter((e) => !(e.kind === 'user' && e.text === 'Confirmado') && !/--role qa|Fase 7/.test(e.input ?? e.text ?? ''))
     const failures = checkFlow(events)
-    for (const want of ['no "## Fase 7"', 'requirements lock', 'no `mte dispatch --role qa|validator`', 'gh pr create --draft']) {
+    for (const want of ['no "## Fase 7"', 'requirements lock', 'no reviewer `mte dispatch --role qa`', 'gh pr create --draft']) {
       assert.ok(failures.some((f) => f.includes(want)), `${want}\n${failures.join('\n')}`)
     }
   })

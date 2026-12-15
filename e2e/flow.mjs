@@ -72,18 +72,15 @@ export function checkFlow(events, { ghLog = '', dispatches = null, warnings = []
       failures.push(`phase ${phase || '?'}: AskUserQuestion outside grill-me ("${e.questions?.[0] ?? ''}")`)
     }
   })
-  // after the spec phase opens: the planner may dispatch a moment before writing the phase 5 header
-  const coder = firstAfter(events, i4, (e) => isDispatch(e) && !isQaDispatch(e))
-  if (i4 !== -1) {
-    if (coder === -1) {
-      failures.push('phase 5: no coder `mte dispatch` after the spec')
-    } else if (!events.slice(i4, coder).some((e) => e.kind === 'user')) {
-      failures.push('phase 4: coder dispatched without the user confirming the requirements lock')
-    }
+  // after the spec phase opens, the first dispatch is the coder's, or the reviewer's when the planner implemented a
+  // trivial task itself; either way the user confirmed the requirements lock first
+  const first = firstAfter(events, i4, isDispatch)
+  if (i4 !== -1 && first !== -1 && !events.slice(i4, first).some((e) => e.kind === 'user')) {
+    failures.push('phase 4: work dispatched without the user confirming the requirements lock')
   }
-  const qa = coder === -1 ? -1 : firstAfter(events, coder, isQaDispatch)
-  if (coder !== -1 && qa === -1) {
-    failures.push('phase 6: no `mte dispatch --role qa|validator` after the coder')
+  const qa = firstAfter(events, i4, isQaDispatch)
+  if (i4 !== -1 && qa === -1) {
+    failures.push('phase 6: no reviewer `mte dispatch --role qa` after the spec')
   }
   if (qa !== -1 && firstAfter(events, qa, (e) => e.kind === 'tool' && /record_task$/.test(e.name)) === -1) {
     failures.push('memory: no record_task after QA')

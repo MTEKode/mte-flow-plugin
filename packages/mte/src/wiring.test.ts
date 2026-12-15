@@ -710,7 +710,7 @@ describe('skill assets', () => {
     const playbook = readFileSync(join(ASSETS, 'skill/playbook.md'), 'utf8')
     assert.ok(skill.length < 4000)
     assert.match(skill, /playbook\.md/)
-    for (const marker of ['# Arquitecto', '# MTE Coder', '# MTE Validator', '# MTE QA', '# MTE Poller de Review de PR', '# MTE Procesador de Review']) {
+    for (const marker of ['# Arquitecto', '# MTE Coder', '# MTE Revisor', '# MTE Poller de Review de PR', '# MTE Procesador de Review']) {
       assert.ok(playbook.includes(marker), marker)
     }
     assert.ok(!/orca mte/.test(skill + playbook))
@@ -727,7 +727,10 @@ describe('skill assets', () => {
     assert.match(playbook, /6→5 y 8→1/)
     assert.match(skill, /no leas `playbook\.md`/)
     assert.match(playbook, /Al llegar a 10 preguntas, para y pregunta si quiere relanzar la exploración/)
-    assert.match(playbook, /despacha 2 workers con `role: qa`/)
+    // one reviewer per task, and the planner implements trivial tasks itself
+    assert.match(playbook, /despacha 1 Revisor \(`role: qa`/)
+    assert.ok(!/# MTE Validator|# MTE QA/.test(playbook))
+    assert.match(playbook, /En `trivial`, implementa tú/)
     assert.ok(playbook.includes('# MTE Explorador'))
     for (const text of [skill, playbook]) {
       assert.match(text, /~\/\.mte\/bin\/mte\.mjs/)
